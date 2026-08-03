@@ -1,0 +1,745 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f7f5f2" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#16161a" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="List">
+<title>List</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-512.png">
+<style>
+  :root {
+    --bg: #f7f5f2;
+    --card: #fff;
+    --line: #e6e1da;
+    --ink: #23201c;
+    --dim: #8b857c;
+    --accent: #3f7d5e;
+    --warn: #a8542a;
+    --shadow: 0 1px 2px rgba(0,0,0,.06), 0 6px 16px rgba(0,0,0,.05);
+    --tap: 52px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #16161a; --card: #1f1f24; --line: #32323a; --ink: #ece9e4;
+      --dim: #948f88; --accent: #6fb894; --warn: #d98a5b;
+      --shadow: 0 1px 2px rgba(0,0,0,.3), 0 6px 16px rgba(0,0,0,.25);
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 17px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -webkit-text-size-adjust: 100%;
+    overscroll-behavior-y: contain;
+  }
+  button, input { font: inherit; color: inherit; }
+  button { background: none; border: 0; padding: 0; cursor: pointer; touch-action: manipulation; }
+
+  /* ---- layout: fixed header, scrolling list, docked composer ---- */
+  #app { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
+  header {
+    flex: 0 0 auto; padding: max(10px, env(safe-area-inset-top)) 14px 10px;
+    display: flex; align-items: center; gap: 10px;
+    border-bottom: 1px solid var(--line); background: var(--bg);
+  }
+  .tabs { display: flex; gap: 4px; background: var(--line); border-radius: 11px; padding: 3px; }
+  .tabs button {
+    padding: 8px 18px; border-radius: 9px; font-weight: 600; font-size: 15px; color: var(--dim);
+  }
+  .tabs button[aria-selected="true"] { background: var(--card); color: var(--ink); box-shadow: var(--shadow); }
+  .spacer { flex: 1; }
+  #status {
+    font-size: 12px; color: var(--dim); white-space: nowrap;
+    display: flex; align-items: center; gap: 5px;
+  }
+  #status::before {
+    content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--dim); flex: 0 0 auto;
+  }
+  #status[data-s="idle"]::before { background: var(--accent); }
+  #status[data-s="saving"]::before, #status[data-s="loading"]::before { background: var(--warn); animation: pulse 1s infinite; }
+  #status[data-s="offline"]::before, #status[data-s="auth"]::before, #status[data-s="error"]::before { background: var(--warn); }
+  @keyframes pulse { 50% { opacity: .3; } }
+  .icon { width: 38px; height: 38px; border-radius: 10px; font-size: 17px; color: var(--dim); }
+  .icon:active { background: var(--line); }
+
+  main { flex: 1 1 auto; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 6px 0 14px; }
+  .sec {
+    padding: 18px 18px 6px; font-size: 11.5px; font-weight: 700; letter-spacing: .09em;
+    text-transform: uppercase; color: var(--dim);
+  }
+
+  /* ---- rows: whole row is the tap target ---- */
+  .row {
+    display: flex; align-items: center; gap: 13px; width: 100%; text-align: left;
+    min-height: var(--tap); padding: 9px 18px; user-select: none; -webkit-user-select: none;
+  }
+  .row:active { background: var(--line); }
+  .row .box {
+    flex: 0 0 auto; width: 23px; height: 23px; border: 2px solid var(--dim);
+    border-radius: 50%; position: relative;
+  }
+  .row.sub { padding-left: 42px; min-height: 46px; }
+  .row.sub .box { width: 19px; height: 19px; border-radius: 6px; }
+  .row .t { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+  .row.sub .t { font-size: 15.5px; color: var(--dim); }
+  .row.done .box { background: var(--accent); border-color: var(--accent); }
+  .row.done .box::after {
+    content: ""; position: absolute; left: 50%; top: 48%; width: 5px; height: 9px;
+    border: solid #fff; border-width: 0 2px 2px 0;
+    transform: translate(-50%,-55%) rotate(45deg);
+  }
+  .row.done .t { text-decoration: line-through; opacity: .5; }
+  .row.leaving { opacity: 0; transform: translateX(14px); transition: opacity .18s, transform .18s; }
+  .kids { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--dim); flex: 0 0 auto; }
+
+  .empty { padding: 60px 30px; text-align: center; color: var(--dim); }
+  .empty b { display: block; font-size: 19px; color: var(--ink); margin-bottom: 6px; }
+
+  /* ---- composer, docked in thumb reach ---- */
+  form#add {
+    flex: 0 0 auto; display: flex; gap: 9px; align-items: center;
+    padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
+    border-top: 1px solid var(--line); background: var(--card);
+  }
+  form#add input {
+    flex: 1; min-width: 0; height: 46px; padding: 0 15px; border: 1px solid var(--line);
+    border-radius: 23px; background: var(--bg); outline: none;
+  }
+  form#add input:focus { border-color: var(--accent); }
+  form#add button {
+    flex: 0 0 auto; width: 46px; height: 46px; border-radius: 50%; background: var(--accent);
+    color: #fff; font-size: 25px; line-height: 1; display: grid; place-items: center;
+  }
+  form#add button:disabled { opacity: .35; }
+
+  /* ---- snackbar ---- */
+  #snack {
+    position: fixed; left: 50%; transform: translate(-50%, 90px);
+    bottom: calc(78px + env(safe-area-inset-bottom));
+    display: flex; align-items: center; gap: 14px; max-width: calc(100vw - 28px);
+    padding: 11px 12px 11px 17px; border-radius: 13px;
+    background: var(--ink); color: var(--bg); box-shadow: var(--shadow);
+    font-size: 14.5px; opacity: 0; pointer-events: none; transition: transform .2s, opacity .2s;
+    z-index: 20;
+  }
+  #snack.up { transform: translate(-50%, 0); opacity: 1; pointer-events: auto; }
+  #snack .msg { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #snack button { font-weight: 700; color: var(--bg); padding: 4px 8px; text-decoration: underline; }
+  #snack button:disabled { opacity: .45; text-decoration: none; }
+
+  /* ---- panels (token setup / settings / selftest) ---- */
+  .panel {
+    position: fixed; inset: 0; z-index: 30; background: var(--bg);
+    padding: max(24px, env(safe-area-inset-top)) 22px calc(24px + env(safe-area-inset-bottom));
+    overflow-y: auto;
+  }
+  .panel[hidden] { display: none; }
+  .panel h1 { font-size: 23px; margin: 6px 0 10px; }
+  .panel p { color: var(--dim); font-size: 15px; margin: 10px 0; }
+  .panel ol { color: var(--dim); font-size: 15px; padding-left: 22px; }
+  .panel li { margin: 7px 0; }
+  .panel code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13.5px;
+    background: var(--line); padding: 1.5px 5px; border-radius: 5px; overflow-wrap: anywhere;
+  }
+  .panel input {
+    width: 100%; height: 48px; padding: 0 14px; margin: 8px 0;
+    border: 1px solid var(--line); border-radius: 11px; background: var(--card); outline: none;
+  }
+  .panel input:focus { border-color: var(--accent); }
+  .btn {
+    display: block; width: 100%; height: 48px; border-radius: 11px; background: var(--accent);
+    color: #fff; font-weight: 600; margin-top: 10px;
+  }
+  .btn.ghost { background: none; border: 1px solid var(--line); color: var(--ink); }
+  .btn:disabled { opacity: .5; }
+  .err { color: var(--warn); font-size: 14.5px; min-height: 20px; margin: 8px 0 0; }
+
+  /* ---- selftest report ---- */
+  #selftest { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+  #selftest .t-ok { color: var(--accent); }
+  #selftest .t-bad { color: var(--warn); font-weight: 700; }
+  #selftest pre { white-space: pre-wrap; margin: 3px 0 12px 18px; color: var(--dim); }
+  #selftest .tally { font-size: 17px; font-weight: 700; margin: 14px 0; }
+</style>
+</head>
+<body>
+
+<div id="app">
+  <header>
+    <div class="tabs" role="tablist">
+      <button role="tab" data-tab="work" aria-selected="true">Work</button>
+      <button role="tab" data-tab="home" aria-selected="false">Home</button>
+    </div>
+    <span class="spacer"></span>
+    <span id="status" data-s="idle">saved</span>
+    <button class="icon" id="refresh" title="Refresh" aria-label="Refresh">&#8635;</button>
+    <button class="icon" id="gear" title="Settings" aria-label="Settings">&#9881;</button>
+  </header>
+
+  <main id="list" role="tabpanel"></main>
+
+  <form id="add" autocomplete="off">
+    <input id="text" placeholder="Add to Work…" enterkeyhint="done"
+           autocapitalize="sentences" autocorrect="on" aria-label="New item">
+    <button type="submit" id="addbtn" aria-label="Add" disabled>+</button>
+  </form>
+</div>
+
+<div id="snack"><span class="msg"></span><button id="undo">Undo</button></div>
+
+<!-- First-run / re-auth screen -->
+<div class="panel" id="setup" hidden>
+  <h1>Connect your list</h1>
+  <p>This app edits the markdown files in <code id="repo-name"></code> directly. It needs a
+     GitHub token to read and write them.</p>
+  <ol>
+    <li>On GitHub: <b>Settings → Developer settings → Personal access tokens →
+        Fine-grained tokens → Generate new token</b>.</li>
+    <li>Repository access: <b>Only select repositories</b> → <code id="repo-name-2"></code>.</li>
+    <li>Permissions → Repository permissions → <b>Contents: Read and write</b>.</li>
+    <li>Generate, copy, and paste it below.</li>
+  </ol>
+  <input id="token" type="password" placeholder="github_pat_…" autocapitalize="off"
+         autocorrect="off" spellcheck="false" aria-label="GitHub token">
+  <p class="err" id="setup-err"></p>
+  <button class="btn" id="connect">Connect</button>
+  <p>The token is stored only on this device, in this browser. If you lose the phone,
+     revoke it on GitHub.</p>
+</div>
+
+<!-- Settings -->
+<div class="panel" id="settings" hidden>
+  <h1>Settings</h1>
+  <p>Editing <code id="repo-name-3"></code> on branch <code id="branch-name"></code>.</p>
+  <p id="queue-info"></p>
+  <button class="btn ghost" id="close-settings">Done</button>
+  <button class="btn ghost" id="selftest-link">Run self-test</button>
+  <button class="btn ghost" id="signout">Remove token from this device</button>
+</div>
+
+<div class="panel" id="selftest" hidden></div>
+
+<script src="list-core.js"></script>
+<script src="test-core.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  /* ------------------------------------------------------------------ config */
+
+  var REPO = 'ericrosenbaum/list';
+  var BRANCH = 'main';
+  var ORDER = ['work', 'home', 'done'];
+  var FILES = { work: 'work.md', home: 'home.md', done: 'archive/done.md' };
+
+  // The undo window and the write delay are deliberately the same length: while
+  // the snackbar is up the edit is still only a queued intent, so Undo is always
+  // a clean cancel rather than a compensating second commit.
+  var FLUSH_DELAY = 4000;
+  var REFRESH_AFTER = 30000;
+
+  var $ = function (sel) { return document.querySelector(sel); };
+
+  /* ------------------------------------------------------------------- state */
+
+  function ls(key, dflt) {
+    try {
+      var v = localStorage.getItem('list.' + key);
+      return v === null ? dflt : JSON.parse(v);
+    } catch (e) { return dflt; }
+  }
+
+  var S = {
+    token: ls('token', ''),
+    tab: ls('tab', 'work'),
+    files: ls('files', null),   // last known server content, keyed work/home/done
+    baseSha: ls('baseSha', ''), // the commit S.files was read at
+    queue: ls('queue', []),     // pending intents
+    status: 'idle',
+    error: '',
+    loadedAt: 0
+  };
+
+  function save() {
+    try {
+      localStorage.setItem('list.token', JSON.stringify(S.token));
+      localStorage.setItem('list.tab', JSON.stringify(S.tab));
+      localStorage.setItem('list.files', JSON.stringify(S.files));
+      localStorage.setItem('list.baseSha', JSON.stringify(S.baseSha));
+      localStorage.setItem('list.queue', JSON.stringify(S.queue));
+    } catch (e) { /* private mode / full quota: the queue just won't survive a reload */ }
+  }
+
+  var seq = 0;
+  function nextId() { return Date.now().toString(36) + '-' + (++seq); }
+
+  /* -------------------------------------------------------------- github api */
+
+  function fail(kind, message) { var e = new Error(message); e.kind = kind; return e; }
+
+  async function gh(method, path, body, raw) {
+    var headers = {
+      'Accept': raw ? 'application/vnd.github.raw' : 'application/vnd.github+json',
+      'Authorization': 'Bearer ' + S.token,
+      'X-GitHub-Api-Version': '2022-11-28'
+    };
+    var init = { method: method, headers: headers, cache: 'no-store' };
+    if (body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+      init.body = JSON.stringify(body);
+    }
+    var res;
+    try {
+      res = await fetch('https://api.github.com/repos/' + REPO + path, init);
+    } catch (e) {
+      throw fail('net', 'no connection');
+    }
+    if (res.status === 401) throw fail('auth', 'GitHub rejected the token — it may have expired');
+    if (res.status === 403) throw fail('auth', 'token lacks Contents write access to ' + REPO);
+    if (res.status === 404) throw fail('auth', 'cannot see ' + REPO + ' — check the token\'s repository access');
+    // 409 = ref moved, 422 = not a fast-forward. Either way: someone else pushed.
+    if (res.status === 409 || res.status === 422) throw fail('conflict', 'the list changed while saving');
+    if (!res.ok) throw fail('http', 'GitHub returned ' + res.status);
+    if (res.status === 204) return null;
+    return raw ? res.text() : res.json();
+  }
+
+  // btoa() throws on anything non-Latin-1 and the list is full of em dashes, so
+  // encode to UTF-8 bytes first.
+  function b64(str) {
+    var bytes = new TextEncoder().encode(str), bin = '', CHUNK = 0x8000;
+    for (var i = 0; i < bytes.length; i += CHUNK) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + CHUNK));
+    }
+    return btoa(bin);
+  }
+
+  // All three files are read at one explicit commit sha, so we can never mix
+  // content from two different commits.
+  async function load() {
+    var ref = await gh('GET', '/git/ref/heads/' + BRANCH);
+    var sha = ref.object.sha;
+    var texts = await Promise.all(ORDER.map(function (k) {
+      return gh('GET', '/contents/' + FILES[k] + '?ref=' + sha, undefined, true);
+    }));
+    var files = {};
+    ORDER.forEach(function (k, i) { files[k] = texts[i]; });
+    S.files = files;
+    S.baseSha = sha;
+    S.loadedAt = Date.now();
+  }
+
+  // One commit for all changed files. Checking off a task edits both the live
+  // list and the archive, and the Contents API is per-file, so a tree commit is
+  // what keeps that from being two half-applied commits.
+  async function commit(next, changed, message) {
+    var base = await gh('GET', '/git/commits/' + S.baseSha);
+    var blobs = await Promise.all(changed.map(function (k) {
+      return gh('POST', '/git/blobs', { content: b64(next[k]), encoding: 'base64' });
+    }));
+    var tree = await gh('POST', '/git/trees', {
+      base_tree: base.tree.sha,
+      tree: changed.map(function (k, i) {
+        return { path: FILES[k], mode: '100644', type: 'blob', sha: blobs[i].sha };
+      })
+    });
+    var c = await gh('POST', '/git/commits', {
+      message: message, tree: tree.sha, parents: [S.baseSha]
+    });
+    await gh('PATCH', '/git/refs/heads/' + BRANCH, { sha: c.sha, force: false });
+    return c.sha;
+  }
+
+  function commitMessage(queue) {
+    var n = { add: 0, toggle: 0, complete: 0 };
+    queue.forEach(function (i) { n[i.type] = (n[i.type] || 0) + 1; });
+    var parts = [];
+    if (n.add) parts.push('add ' + n.add);
+    if (n.complete) parts.push('done ' + n.complete);
+    if (n.toggle) parts.push('tick ' + n.toggle);
+    return 'list from phone: ' + (parts.join(', ') || 'edit');
+  }
+
+  /* ------------------------------------------------------------------- sync */
+
+  var busy = false, flushTimer = null;
+
+  function setStatus(s, err) {
+    S.status = s;
+    S.error = err || '';
+    paintStatus();
+  }
+
+  function scheduleFlush() {
+    clearTimeout(flushTimer);
+    flushTimer = setTimeout(flush, FLUSH_DELAY);
+  }
+
+  async function flush() {
+    clearTimeout(flushTimer);
+    if (busy || !S.queue.length || !S.token) return;
+    busy = true;
+    setStatus('saving');
+    try {
+      for (var attempt = 0; attempt < 3; attempt++) {
+        // The Mac watcher pushes to this same branch every few seconds. If the
+        // branch has moved since we read the files, re-read before building a
+        // commit — otherwise we'd write stale content over its changes and the
+        // ref update would still fast-forward cleanly.
+        var ref = await gh('GET', '/git/ref/heads/' + BRANCH);
+        if (ref.object.sha !== S.baseSha) await load();
+
+        var next = window.ListCore.applyIntents(S.files, S.queue);
+        var changed = ORDER.filter(function (k) { return next[k] !== S.files[k]; });
+        if (!changed.length) { S.queue = []; break; }  // every intent was a no-op
+
+        try {
+          S.baseSha = await commit(next, changed, commitMessage(S.queue));
+          S.files = next;
+          S.queue = [];
+          break;
+        } catch (e) {
+          if (e.kind !== 'conflict' || attempt === 2) throw e;
+          await load();  // someone pushed between our read and our ref update
+        }
+      }
+      setStatus('idle');
+    } catch (e) {
+      setStatus(e.kind === 'auth' ? 'auth' : e.kind === 'net' ? 'offline' : 'error', e.message);
+    } finally {
+      busy = false;
+      save();
+      render();
+    }
+  }
+
+  async function refresh(force) {
+    if (busy || !S.token) return;
+    if (!force && Date.now() - S.loadedAt < REFRESH_AFTER) return;
+    if (S.queue.length) return;  // don't stomp pending edits; flush will re-read
+    busy = true;
+    setStatus('loading');
+    try {
+      await load();
+      setStatus('idle');
+    } catch (e) {
+      setStatus(e.kind === 'auth' ? 'auth' : e.kind === 'net' ? 'offline' : 'error', e.message);
+    } finally {
+      busy = false;
+      save();
+      render();
+    }
+  }
+
+  /* ------------------------------------------------------------------ intents */
+
+  function enqueue(intent) {
+    intent.id = nextId();
+    S.queue.push(intent);
+    save();
+    render();
+    scheduleFlush();
+    return intent.id;
+  }
+
+  function cancel(id) {
+    var i = S.queue.findIndex(function (q) { return q.id === id; });
+    if (i < 0) return false;
+    S.queue.splice(i, 1);
+    save();
+    render();
+    if (S.queue.length) scheduleFlush(); else clearTimeout(flushTimer);
+    return true;
+  }
+
+  /* -------------------------------------------------------------------- view */
+
+  // What the user sees is the server content with the pending queue applied, so
+  // the optimistic view and the eventual commit come from one code path.
+  function projected() {
+    if (!S.files) return null;
+    return window.ListCore.applyIntents(S.files, S.queue);
+  }
+
+  var rowRefs = [];
+
+  function el(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined) n.textContent = text;
+    return n;
+  }
+
+  function rowEl(item, isSub) {
+    var b = el('button', 'row' + (isSub ? ' sub' : '') + (item.checked ? ' done' : ''));
+    b.type = 'button';
+    b.appendChild(el('span', 'box'));
+    b.appendChild(el('span', 't', item.text));
+    if (!isSub && item.children.length) {
+      var open = item.children.filter(function (c) { return !c.checked; }).length;
+      b.appendChild(el('span', 'kids', open ? open + ' left' : 'all ticked'));
+    }
+    // Reference by index rather than stuffing task text into a DOM attribute —
+    // the list is full of quotes, em dashes and brackets.
+    b.dataset.ref = String(rowRefs.push({
+      indent: item.indent, text: item.text, sub: !!isSub, checked: item.checked
+    }) - 1);
+    return b;
+  }
+
+  function paintStatus() {
+    var n = S.queue.length;
+    var pill = $('#status');
+    var label = {
+      idle: n ? n + ' pending' : 'saved',
+      saving: 'saving…',
+      loading: 'loading…',
+      offline: 'offline' + (n ? ' · ' + n + ' queued' : ''),
+      auth: 'token expired',
+      error: 'error'
+    }[S.status] || S.status;
+    pill.dataset.s = S.status;
+    pill.textContent = label;
+    pill.title = S.error || label;
+  }
+
+  function renderList() {
+    var host = $('#list');
+    host.textContent = '';
+    rowRefs = [];
+
+    var files = projected();
+    if (!files) {
+      var m = el('div', 'empty');
+      m.appendChild(el('b', null, S.status === 'offline' ? 'Offline' : 'Loading…'));
+      m.appendChild(el('div', null, S.status === 'offline'
+        ? 'No connection yet — your list will appear once you\'re back online.'
+        : 'Fetching your list from GitHub.'));
+      host.appendChild(m);
+      return;
+    }
+
+    var model = window.ListCore.buildModel(files[S.tab]);
+    var tasks = model.nodes.filter(function (n) { return n.type === 'task'; });
+    if (!tasks.length) {
+      var e = el('div', 'empty');
+      e.appendChild(el('b', null, 'Nothing here.'));
+      e.appendChild(el('div', null, 'Nice. Add something below when you\'re ready.'));
+      host.appendChild(e);
+      return;
+    }
+
+    model.nodes.forEach(function (node) {
+      if (node.type === 'heading') {
+        host.appendChild(el('div', 'sec', node.text));
+        return;
+      }
+      host.appendChild(rowEl(node, false));
+      node.children.forEach(function (c) { host.appendChild(rowEl(c, true)); });
+    });
+  }
+
+  function render() {
+    var setupOpen = !S.token || S.status === 'auth';
+    $('#setup').hidden = !setupOpen;
+    if (setupOpen && S.status === 'auth' && S.error) $('#setup-err').textContent = S.error;
+
+    var label = S.tab === 'work' ? 'Work' : 'Home';
+    $('#text').placeholder = 'Add to ' + label + '…';
+    document.querySelectorAll('.tabs button').forEach(function (b) {
+      b.setAttribute('aria-selected', String(b.dataset.tab === S.tab));
+    });
+    $('#queue-info').textContent = S.queue.length
+      ? S.queue.length + ' change' + (S.queue.length > 1 ? 's' : '') + ' waiting to sync.'
+      : 'Everything is synced.';
+
+    paintStatus();
+    renderList();
+  }
+
+  /* ----------------------------------------------------------------- snackbar */
+
+  var snackTimer = null, snackId = null;
+
+  function snack(msg, undoId) {
+    clearTimeout(snackTimer);
+    snackId = undoId || null;
+    $('#snack .msg').textContent = msg;
+    $('#undo').hidden = !undoId;
+    $('#undo').disabled = false;
+    $('#snack').classList.add('up');
+    snackTimer = setTimeout(hideSnack, FLUSH_DELAY);
+  }
+
+  function hideSnack() {
+    $('#snack').classList.remove('up');
+    snackId = null;
+  }
+
+  /* ------------------------------------------------------------------- events */
+
+  document.querySelectorAll('.tabs button').forEach(function (b) {
+    b.addEventListener('click', function () {
+      S.tab = b.dataset.tab;
+      save();
+      hideSnack();
+      render();
+      $('#list').scrollTop = 0;
+    });
+  });
+
+  $('#list').addEventListener('click', function (ev) {
+    var row = ev.target.closest('.row');
+    if (!row || !S.files) return;
+    var ref = rowRefs[Number(row.dataset.ref)];
+    if (!ref) return;
+
+    if (ref.sub) {
+      // Sub-steps flip in place so they keep the parent they belong to.
+      enqueue({ type: 'toggle', file: S.tab, indent: ref.indent, text: ref.text, checked: !ref.checked });
+      return;
+    }
+
+    // A top-level task is finished: it leaves the live list and joins the wins pile.
+    row.classList.add('leaving');
+    var id = enqueue({
+      type: 'complete', file: S.tab, text: ref.text, date: window.ListCore.today()
+    });
+    snack('Done — ' + ref.text, id);
+  });
+
+  $('#add').addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    var input = $('#text');
+    var text = input.value.trim();
+    if (!text || !S.files) return;
+    enqueue({ type: 'add', file: S.tab, text: text });
+    input.value = '';
+    $('#addbtn').disabled = true;
+    input.focus();  // keep the keyboard up so several things can go in at once
+    $('#list').scrollTop = 0;
+  });
+
+  $('#text').addEventListener('input', function () {
+    $('#addbtn').disabled = !$('#text').value.trim();
+  });
+
+  $('#undo').addEventListener('click', function () {
+    if (snackId && cancel(snackId)) hideSnack();
+    else { $('#undo').disabled = true; $('#snack .msg').textContent = 'Already saved'; }
+  });
+
+  $('#refresh').addEventListener('click', function () {
+    if (S.queue.length) flush(); else refresh(true);
+  });
+
+  $('#gear').addEventListener('click', function () { $('#settings').hidden = false; });
+  $('#close-settings').addEventListener('click', function () { $('#settings').hidden = true; });
+
+  $('#signout').addEventListener('click', function () {
+    if (S.queue.length && !confirm(S.queue.length + ' change(s) have not synced yet. Remove the token anyway?')) return;
+    S.token = '';
+    save();
+    $('#settings').hidden = true;
+    setStatus('idle');
+    render();
+  });
+
+  $('#connect').addEventListener('click', async function () {
+    var t = $('#token').value.trim();
+    if (!t) return;
+    $('#connect').disabled = true;
+    $('#setup-err').textContent = '';
+    var prev = S.token;
+    S.token = t;
+    try {
+      await gh('GET', '');  // cheapest way to prove the token can see the repo
+      $('#token').value = '';
+      save();
+      setStatus('idle');
+      render();
+      await refresh(true);
+    } catch (e) {
+      S.token = prev;
+      $('#setup-err').textContent = e.message;
+      render();
+    } finally {
+      $('#connect').disabled = false;
+    }
+  });
+
+  // Leaving the app is the last safe moment to write: commit immediately rather
+  // than losing a queued edit to a killed tab.
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'hidden') {
+      if (S.queue.length) { hideSnack(); flush(); }
+    } else {
+      refresh(false);
+    }
+  });
+  window.addEventListener('pagehide', function () { if (S.queue.length) flush(); });
+  window.addEventListener('online', function () { if (S.queue.length) flush(); else refresh(true); });
+
+  /* -------------------------------------------------------------- self-test */
+
+  function renderSelftest() {
+    var host = $('#selftest');
+    host.hidden = false;
+    host.textContent = '';
+    var s = window.ListCoreTests.summary();
+    var tally = el('div', 'tally', s.passed + ' passed, ' + s.failed + ' failed');
+    tally.className += s.failed ? ' t-bad' : ' t-ok';
+    host.appendChild(el('h1', null, 'Self-test'));
+    host.appendChild(tally);
+    host.appendChild(el('p', null,
+      'Every check diffs the whole file before and after an edit, so a stray change anywhere fails.'));
+    s.results.forEach(function (r) {
+      host.appendChild(el('div', r.ok ? 't-ok' : 't-bad', (r.ok ? '✓ ' : '✗ ') + r.name));
+      if (!r.ok) host.appendChild(el('pre', null, r.msg));
+    });
+    var back = el('button', 'btn ghost', 'Back to list');
+    back.addEventListener('click', function () {
+      host.hidden = true;
+      if (location.search) history.replaceState(null, '', location.pathname);
+    });
+    host.appendChild(back);
+  }
+
+  $('#selftest-link').addEventListener('click', function () {
+    $('#settings').hidden = true;
+    renderSelftest();
+  });
+
+  /* ---------------------------------------------------------------- start up */
+
+  ['#repo-name', '#repo-name-2', '#repo-name-3'].forEach(function (sel) {
+    $(sel).textContent = REPO;
+  });
+  $('#branch-name').textContent = BRANCH;
+
+  render();
+  if (/[?&]selftest=1/.test(location.search)) renderSelftest();
+
+  if (S.token) {
+    // Paint from cache first, then reconcile; and push anything left over from
+    // a previous session that never got to sync.
+    refresh(true).then(function () { if (S.queue.length) flush(); });
+  }
+
+  if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+    navigator.serviceWorker.register('sw.js').catch(function () { /* fine without it */ });
+  }
+})();
+</script>
+</body>
+</html>
