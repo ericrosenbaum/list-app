@@ -402,6 +402,102 @@
     eq(r.done.split('\n').slice(0, 2), ['- [x] 2020-01-02  idea one', '  - detail']);
   });
 
+  /* ---------- rearranging ---------- */
+
+  var OUTLINE = ['# T', '', '## One', '', '- a', '  - a1', '  - a2', '- b', '', '- c', '  - c1', '', '## Two', '', '- d', '- a', ''].join('\n');
+  function op(text, type, indent, t, extra) {
+    var it = { type: type, indent: indent, text: t };
+    for (var k in (extra || {})) it[k] = extra[k];
+    return Core.applyOp(text, it);
+  }
+
+  test('move swaps a task with the sibling block next to it', function () {
+    var r = op(OUTLINE, 'move', 0, 'b', { dir: -1 });
+    eq(r.text.split('\n').slice(4, 8), ['- b', '- a', '  - a1', '  - a2']);
+    eq(Core.refAt(r.text, r.line), { indent: 0, text: 'b', nth: 0 });
+    eq(op(r.text, 'move', 0, 'b', { dir: 1 }).text, OUTLINE, 'down undoes up');
+  });
+
+  test('move swaps across blank lines and headings, leaving the blanks in place', function () {
+    var r = op(OUTLINE, 'move', 0, 'c', { dir: -1 });
+    eq(r.text.split('\n').slice(7, 13), ['- c', '  - c1', '', '- b', '', '## Two']);
+    eq(op(r.text, 'move', 0, 'c', { dir: 1 }).text, OUTLINE, 'down undoes up');
+    r = op(OUTLINE, 'move', 0, 'c', { dir: 1 });
+    eq(r.text.split('\n').slice(8, 15), ['', '## Two', '', '- c', '  - c1', '', '- d']);
+    eq(op(r.text, 'move', 0, 'c', { dir: -1 }).text, OUTLINE, 'up undoes down');
+    eq(op('# T\n\n- x\n', 'move', 0, 'x', { dir: -1 }), null, 'never above the title, blank or not');
+  });
+
+  test('move keeps sub-items inside their task and stops at the edges', function () {
+    eq(op(OUTLINE, 'move', 2, 'a1', { dir: -1 }), null, 'first sub-item cannot go above its task');
+    eq(op(OUTLINE, 'move', 2, 'a2', { dir: 1 }), null, 'last sub-item cannot leave its task');
+    eq(op(OUTLINE, 'move', 2, 'c1', { dir: 1 }), null, 'a sub-item does not cross a blank line');
+    eq(op(OUTLINE, 'move', 2, 'a2', { dir: -1 }).text.split('\n').slice(4, 7), ['- a', '  - a2', '  - a1']);
+    eq(op(OUTLINE, 'move', 0, 'a', { dir: 1, nth: 1 }), null, 'last task stays above the final newline');
+    eq(op('# T\n- x\n- y\n', 'move', 0, 'x', { dir: -1 }), null, 'never above the title');
+    eq(op(OUTLINE, 'move', 0, 'gone', { dir: 1 }), null);
+  });
+
+  test('nth tells apart two tasks with the same wording', function () {
+    var nodes = Core.buildModel(OUTLINE).nodes.filter(function (n) { return n.type === 'task' && n.text === 'a'; });
+    eq(nodes.map(function (n) { return n.nth; }), [0, 1]);
+    var r = op(OUTLINE, 'delete', 0, 'a', { nth: 1 });
+    eq(diff(OUTLINE, r.text), ['-- a']);
+    r = op(OUTLINE, 'move', 0, 'a', { dir: -1, nth: 1 });
+    eq(Core.refAt(r.text, r.line), { indent: 0, text: 'a', nth: 1 });
+    r = Core.applyComplete(OUTLINE, DONE, 'a', '2020-01-02', 0, 1);
+    eq(diff(OUTLINE, r.source), ['-- a']);
+  });
+
+  test('indent nests a task and its sub-items under the bullet above', function () {
+    var t = '- a\n- b\n  - b1\n- c\n';
+    var r = op(t, 'indent', 0, 'b', { dir: 1 });
+    eq(r.text, '- a\n  - b\n    - b1\n- c\n');
+    eq(op(t, 'indent', 0, 'a', { dir: 1 }), null, 'nothing above to nest under');
+    eq(op('- a\n  - a1\n\n- b\n- c\n', 'indent', 0, 'b', { dir: 1 }).text, '- a\n  - a1\n  - b\n\n- c\n', 'a blank line in between moves below');
+    eq(op('- a\n\nnote\n- b\n', 'indent', 0, 'b', { dir: 1 }), null, 'not under a note');
+    eq(op(r.text, 'indent', 2, 'b', { dir: 1 }), null, 'already a first sub-item');
+  });
+
+  test('outdent lifts a sub-item out below its old siblings', function () {
+    var t = '- p\n  - x\n    - x1\n  - y\n- q\n';
+    var r = op(t, 'indent', 2, 'x', { dir: -1 });
+    eq(r.text, '- p\n  - y\n- x\n  - x1\n- q\n');
+    eq(Core.refAt(r.text, r.line), { indent: 0, text: 'x', nth: 0 });
+    eq(op(t, 'indent', 0, 'p', { dir: -1 }), null, 'already top level');
+  });
+
+  test('delete removes the task and its sub-items and nothing else', function () {
+    eq(diff(OUTLINE, op(OUTLINE, 'delete', 0, 'a').text), ['-- a', '-  - a1', '-  - a2']);
+    eq(diff(OUTLINE, op(OUTLINE, 'delete', 2, 'a1').text), ['-  - a1']);
+    eq(diff(OUTLINE, op(OUTLINE, 'delete', 0, 'c').text), ['-- c', '-  - c1', '-'], 'no double blank left behind');
+  });
+
+  test('edit rewords one line and keeps its bullet style and checkbox', function () {
+    var t = '- plain\n  - [x] ticked\n- [ ] boxed\n';
+    eq(diff(t, op(t, 'edit', 0, 'plain', { newText: ' new\nwords ' }).text), ['-- plain', '+- new words']);
+    eq(diff(t, op(t, 'edit', 2, 'ticked', { newText: 'still done' }).text), ['-  - [x] ticked', '+  - [x] still done']);
+    eq(diff(t, op(t, 'edit', 0, 'boxed', { newText: 'b2' }).text), ['-- [ ] boxed', '+- [ ] b2']);
+    eq(op(t, 'edit', 0, 'plain', { newText: '   ' }), null, 'empty text is refused');
+    eq(op(t, 'edit', 0, 'plain', { newText: 'plain' }), null, 'unchanged text is a no-op');
+  });
+
+  test('add sub-item goes at the end of the task\'s block', function () {
+    eq(diff(OUTLINE, op(OUTLINE, 'addsub', 0, 'a', { newText: 'a3' }).text), ['+  - [ ] a3']);
+    eq(op(OUTLINE, 'addsub', 0, 'a', { newText: 'a3' }).text.split('\n').slice(6, 9), ['  - a2', '  - [ ] a3', '- b']);
+    eq(diff(OUTLINE, op(OUTLINE, 'addsub', 2, 'a1', { newText: 'deep' }).text), ['+    - [ ] deep']);
+  });
+
+  test('rearranging intents replay through applyIntents', function () {
+    var out = Core.applyIntents({ work: OUTLINE, home: HOME, done: DONE }, [
+      { type: 'move', file: 'work', indent: 0, text: 'b', nth: 0, dir: -1 },
+      { type: 'edit', file: 'work', indent: 0, text: 'b', nth: 0, newText: 'bee' },
+      { type: 'delete', file: 'work', indent: 0, text: 'no such task', nth: 0 }
+    ]);
+    eq(out.work.split('\n').slice(4, 6), ['- bee', '- a']);
+    eq(out.home, HOME); eq(out.done, DONE);
+  });
+
   /* ---------- the real files (node only) ---------- */
 
   // Structural invariants rather than hardcoded expectations, so these keep
@@ -462,7 +558,7 @@
         Core.buildModel(files[name]).nodes
           .filter(function (n) { return n.type === 'task'; })
           .forEach(function (t) {
-            var r = Core.applyComplete(files[name], files.done, t.text, DATE, t.indent);
+            var r = Core.applyComplete(files[name], files.done, t.text, DATE, t.indent, t.nth);
             ok(r, name + ': could not complete a task');
 
             // Nothing may be ADDED to the live file, and the removals must be
@@ -482,13 +578,45 @@
       });
     });
 
+    test('real files: rearranging any task never adds, drops or rewords a line', function () {
+      var sorted = function (t, trim) {
+        return t.split('\n').map(function (l) { return trim ? l.trim() : l; }).sort();
+      };
+      ['work', 'home'].forEach(function (name) {
+        var all = [];
+        Core.buildModel(files[name]).nodes.forEach(function (n) {
+          if (n.type === 'task') { all.push(n); n.children.forEach(function (c) { all.push(c); }); }
+        });
+        all.forEach(function (t) {
+          eq(Core.refAt(files[name], t.line), { indent: t.indent, text: t.text, nth: t.nth }, name + ': address');
+          [-1, 1].forEach(function (dir) {
+            var it = { indent: t.indent, text: t.text, nth: t.nth, dir: dir };
+            it.type = 'move';
+            var r = Core.applyOp(files[name], it);
+            if (r) {
+              eq(sorted(r.text), sorted(files[name]), name + ': move changed a line');
+              eq(Core.refAt(r.text, r.line).text, t.text, name + ': move lost track of the task');
+            }
+            it.type = 'indent';
+            r = Core.applyOp(files[name], it);
+            if (r) {
+              eq(sorted(r.text, true), sorted(files[name], true), name + ': indent changed a line');
+              eq(Core.refAt(r.text, r.line).text, t.text, name + ': indent lost track of the task');
+            }
+          });
+          var d = diff(files[name], Core.applyOp(files[name], { type: 'delete', indent: t.indent, text: t.text, nth: t.nth }).text);
+          ok(d.every(function (l) { return l[0] === '-'; }), name + ': delete added lines');
+        });
+      });
+    });
+
     test('real files: toggling every subtask rewrites exactly its own line', function () {
       ['work', 'home'].forEach(function (name) {
         Core.buildModel(files[name]).nodes
           .filter(function (n) { return n.type === 'task'; })
           .forEach(function (t) {
             t.children.forEach(function (c) {
-              var after = Core.applyToggle(files[name], c.indent, c.text, true);
+              var after = Core.applyToggle(files[name], c.indent, c.text, true, c.nth);
               ok(after !== null, name + ': could not toggle a subtask');
               var d = diff(files[name], after);
               // Already-checked items are a no-op; the rest swap one line for one.

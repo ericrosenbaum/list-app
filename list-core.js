@@ -37,6 +37,7 @@ var ListCore = (function () {
     var lines = String(text).split('\n');
     var nodes = [];
     var currentTop = null;
+    var seen = {};
 
     for (var i = 0; i < lines.length; i++) {
       var h = HEAD.exec(lines[i]);
@@ -65,6 +66,11 @@ var ListCore = (function () {
         text: m[3],
         children: []
       };
+      // Which one this is among lines with the same indent and text, so two
+      // tasks with the same wording can be told apart.
+      var key = item.indent + '\u0000' + item.text;
+      item.nth = seen[key] || 0;
+      seen[key] = item.nth + 1;
 
       if (!currentTop || item.indent <= currentTop.indent) {
         nodes.push(item);
@@ -79,12 +85,39 @@ var ListCore = (function () {
   // Tasks are addressed by (indent, text) rather than line number: line numbers
   // shift as soon as anything else edits the file, and a queued intent may be
   // replayed against content fetched minutes later.
-  function findTaskLine(lines, indent, text) {
+  // `nth` picks between tasks that share an indent and wording (0 = the first).
+  function findTaskLine(lines, indent, text, nth) {
+    nth = nth || 0;
     for (var i = 0; i < lines.length; i++) {
       var m = TASK.exec(lines[i]);
-      if (m && m[1].length === indent && m[3] === text) return i;
+      if (m && m[1].length === indent && m[3] === text && nth-- === 0) return i;
     }
     return -1;
+  }
+
+  // The address of the task on a given line: { indent, text, nth }.
+  function refAt(text, line) {
+    var lines = String(text).split('\n');
+    var m = TASK.exec(lines[line]);
+    if (!m) return null;
+    var nth = 0;
+    for (var i = 0; i < line; i++) {
+      var o = TASK.exec(lines[i]);
+      if (o && o[1].length === m[1].length && o[3] === m[3]) nth++;
+    }
+    return { indent: m[1].length, text: m[3], nth: nth };
+  }
+
+  // A task's block is its own line plus the deeper bullets directly under it.
+  function blockEnd(lines, i) {
+    var indent = TASK.exec(lines[i])[1].length;
+    var j = i;
+    while (j + 1 < lines.length) {
+      var m = TASK.exec(lines[j + 1]);
+      if (!m || m[1].length <= indent) break;
+      j++;
+    }
+    return j;
   }
 
   function today(d) {
@@ -138,9 +171,9 @@ var ListCore = (function () {
   // `want` is the desired end state rather than "flip it", which makes replaying
   // a queued toggle idempotent — a blind flip could double-apply after a
   // conflict retry.
-  function applyToggle(text, indent, taskText, want) {
+  function applyToggle(text, indent, taskText, want, nth) {
     var lines = String(text).split('\n');
-    var i = findTaskLine(lines, indent, taskText);
+    var i = findTaskLine(lines, indent, taskText, nth);
     if (i < 0) return null;
     var m = TASK.exec(lines[i]);
     var next = (typeof want === 'boolean' ? want : !isChecked(m[2])) ? 'x' : ' ';
@@ -154,32 +187,165 @@ var ListCore = (function () {
   // moves the whole block to archive/done.md, so sub-steps aren't silently
   // discarded. Returns null if the task isn't there any more. `indent` is the
   // task's own indentation — 0 unless it sits under a line of prose.
-  function applyComplete(sourceText, doneText, taskText, dateStr, indent) {
+  function applyComplete(sourceText, doneText, taskText, dateStr, indent, nth) {
     indent = indent || 0;
     var lines = String(sourceText).split('\n');
-    var i = findTaskLine(lines, indent, taskText);
+    var i = findTaskLine(lines, indent, taskText, nth);
     if (i < 0) return null;
 
-    // The block runs to the last consecutively-following deeper bullet.
-    var j = i;
-    while (j + 1 < lines.length) {
-      var m = TASK.exec(lines[j + 1]);
-      if (!m || m[1].length <= indent) break;
-      j++;
-    }
-
+    var j = blockEnd(lines, i);
     var block = lines.slice(i, j + 1);
-    var kept = lines.slice(0, i).concat(lines.slice(j + 1));
-    // Removing a block from between two blank lines would leave a double blank.
-    if (i > 0 && i < kept.length && kept[i - 1].trim() === '' && kept[i].trim() === '') {
-      kept.splice(i, 1);
-    }
+    var kept = withoutBlock(lines, i, j);
 
     // Two spaces after the date, matching the existing entries in done.md.
     var entry = ['- [x] ' + dateStr + '  ' + taskText];
     for (var k = 1; k < block.length; k++) entry.push(block[k].slice(indent));
 
     return { source: kept.join('\n'), done: prependDone(doneText, entry) };
+  }
+
+  function withoutBlock(lines, i, j) {
+    var kept = lines.slice(0, i).concat(lines.slice(j + 1));
+    // Removing a block from between two blank lines would leave a double blank.
+    if (i > 0 && i < kept.length && kept[i - 1].trim() === '' && kept[i].trim() === '') {
+      kept.splice(i, 1);
+    }
+    return kept;
+  }
+
+  /* ---------- rearranging ---------- */
+
+  // Everything here returns { text, line } — the new file and where the task
+  // ended up — or null when the task is gone or the move isn't possible (already
+  // first, nothing to nest under…). Null is a no-op, never an error.
+
+  function blank(l) { return l.trim() === ''; }
+
+  // Up/down by one step: the task swaps places with the nearest thing above or
+  // below it. For a top-level task that is the next sibling block, note or
+  // section heading, and any blank lines in between stay exactly where they
+  // were — blank lines don't show in the app, so every step is a visible one and
+  // the file's spacing survives. A sub-item only swaps with its direct siblings,
+  // so it stays inside the task it belongs to.
+  function applyMove(text, indent, taskText, nth, dir) {
+    var lines = String(text).split('\n');
+    var i = findTaskLine(lines, indent, taskText, nth);
+    if (i < 0) return null;
+    var j = blockEnd(lines, i);
+    var block = lines.slice(i, j + 1);
+    var m, out;
+
+    if (dir < 0) {
+      var e = i - 1;
+      while (e >= 0 && blank(lines[e])) e--;
+      if (e < 0 || (indent > 0 && e !== i - 1)) return null;
+      var to = e;
+      m = TASK.exec(lines[e]);
+      if (m) {
+        if (m[1].length < indent) return null;           // that's its parent
+        while (to > 0 && TASK.exec(lines[to])[1].length > indent) {
+          var up = TASK.exec(lines[to - 1]);
+          if (!up || up[1].length < indent) break;
+          to--;
+        }
+      } else {
+        var h = HEAD.exec(lines[e]);
+        if (indent > 0 || (h && h[1].length === 1)) return null;  // never above the title
+      }
+      out = lines.slice(0, to).concat(block, lines.slice(e + 1, i), lines.slice(to, e + 1), lines.slice(j + 1));
+      return { text: out.join('\n'), line: to };
+    }
+
+    var s = j + 1, end;
+    while (s < lines.length && blank(lines[s])) s++;
+    if (s >= lines.length || (indent > 0 && s !== j + 1)) return null;
+    m = TASK.exec(lines[s]);
+    if (m) {
+      if (m[1].length < indent) return null;             // end of its parent's sub-items
+      end = blockEnd(lines, s);
+    } else {
+      if (indent > 0) return null;
+      end = s;
+    }
+    out = lines.slice(0, i).concat(lines.slice(s, end + 1), lines.slice(j + 1, s), block, lines.slice(end + 1));
+    return { text: out.join('\n'), line: i + (end - j) };
+  }
+
+  // dir > 0: nest the task (and its own sub-items) under the bullet above it,
+  // closing up any blank lines between them so it really is part of that block.
+  // dir < 0: lift it out one level. It lands just after the task it was under,
+  // below that task's remaining sub-items, so they don't end up nested under it.
+  function applyIndent(text, indent, taskText, nth, dir) {
+    var lines = String(text).split('\n');
+    var i = findTaskLine(lines, indent, taskText, nth);
+    if (i < 0) return null;
+    var j = blockEnd(lines, i), m, block, out;
+
+    if (dir > 0) {
+      var p = i - 1;
+      while (p >= 0 && blank(lines[p])) p--;
+      m = p >= 0 ? TASK.exec(lines[p]) : null;
+      if (!m || m[1].length < indent) return null;       // nothing above to nest under
+      block = lines.slice(i, j + 1).map(function (l) { return '  ' + l; });
+      out = lines.slice(0, p + 1).concat(block, lines.slice(p + 1, i), lines.slice(j + 1));
+      return { text: out.join('\n'), line: p + 1 };
+    }
+
+    if (indent < 2) return null;
+    var end = j;
+    while (end + 1 < lines.length) {
+      m = TASK.exec(lines[end + 1]);
+      if (!m || m[1].length < indent) break;
+      end++;
+    }
+    block = lines.slice(i, j + 1).map(function (l) { return l.slice(2); });
+    out = lines.slice(0, i).concat(lines.slice(j + 1, end + 1), block, lines.slice(end + 1));
+    return { text: out.join('\n'), line: i + (end - j) };
+  }
+
+  // Deleting takes the task's sub-items with it, the same block completing moves.
+  function applyDelete(text, indent, taskText, nth) {
+    var lines = String(text).split('\n');
+    var i = findTaskLine(lines, indent, taskText, nth);
+    if (i < 0) return null;
+    return { text: withoutBlock(lines, i, blockEnd(lines, i)).join('\n'), line: -1 };
+  }
+
+  function oneLine(s) { return String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); }
+
+  // Rewording keeps the indent, the bullet style and the checkbox as they were.
+  function applyEdit(text, indent, taskText, nth, newText) {
+    newText = oneLine(newText);
+    var lines = String(text).split('\n');
+    var i = findTaskLine(lines, indent, taskText, nth);
+    if (i < 0 || !newText || newText === taskText) return null;
+    var m = TASK.exec(lines[i]);
+    lines[i] = m[1] + '- ' + (m[2] !== undefined ? '[' + m[2] + '] ' : '') + newText;
+    return { text: lines.join('\n'), line: i };
+  }
+
+  // A new sub-item goes at the end of the task's block.
+  function applyAddSub(text, indent, taskText, nth, newText) {
+    newText = oneLine(newText);
+    var lines = String(text).split('\n');
+    var i = findTaskLine(lines, indent, taskText, nth);
+    if (i < 0 || !newText) return null;
+    var j = blockEnd(lines, i);
+    lines.splice(j + 1, 0, new Array(indent + 3).join(' ') + '- [ ] ' + newText);
+    return { text: lines.join('\n'), line: i };
+  }
+
+  // One entry point for the single-file edits above, used both to apply a
+  // queued intent and to ask "would this do anything?" before offering it.
+  function applyOp(text, it) {
+    switch (it.type) {
+      case 'move': return applyMove(text, it.indent, it.text, it.nth, it.dir);
+      case 'indent': return applyIndent(text, it.indent, it.text, it.nth, it.dir);
+      case 'delete': return applyDelete(text, it.indent, it.text, it.nth);
+      case 'edit': return applyEdit(text, it.indent, it.text, it.nth, it.newText);
+      case 'addsub': return applyAddSub(text, it.indent, it.text, it.nth, it.newText);
+    }
+    return null;
   }
 
   function prependDone(doneText, entryLines) {
@@ -209,11 +375,14 @@ var ListCore = (function () {
     if (intent.type === 'add') {
       out[intent.file] = applyAdd(out[intent.file], intent.text);
     } else if (intent.type === 'toggle') {
-      r = applyToggle(out[intent.file], intent.indent, intent.text, intent.checked);
+      r = applyToggle(out[intent.file], intent.indent, intent.text, intent.checked, intent.nth);
       if (r !== null) out[intent.file] = r;
     } else if (intent.type === 'complete') {
-      r = applyComplete(out[intent.file], out.done, intent.text, intent.date, intent.indent);
+      r = applyComplete(out[intent.file], out.done, intent.text, intent.date, intent.indent, intent.nth);
       if (r) { out[intent.file] = r.source; out.done = r.done; }
+    } else {
+      r = applyOp(out[intent.file], intent);
+      if (r) out[intent.file] = r.text;
     }
     return out;
   }
@@ -229,6 +398,8 @@ var ListCore = (function () {
     HEAD: HEAD,
     buildModel: buildModel,
     findTaskLine: findTaskLine,
+    refAt: refAt,
+    applyOp: applyOp,
     today: today,
     applyAdd: applyAdd,
     applyToggle: applyToggle,
