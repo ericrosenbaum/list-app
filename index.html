@@ -83,23 +83,21 @@
     display: flex; align-items: center; gap: 13px; flex: 1 1 auto; min-width: 0; text-align: left;
     min-height: var(--tap); padding: 9px 4px 9px 18px;
   }
-  .row .main:active, .row .more:active, .row.sel { background: var(--line); }
-  .row .more { flex: 0 0 48px; color: var(--dim); font-size: 20px; letter-spacing: 1px; }
-  .row .box {
-    flex: 0 0 auto; width: 23px; height: 23px; border: 2px solid var(--dim);
-    border-radius: 50%; position: relative;
+  .row .main:active, .row.sel { background: var(--line); }
+  .row.sel { box-shadow: inset 3px 0 0 var(--accent); }
+  /* The Done button is its own target, so tapping the words never finishes a task. */
+  .row .fin { flex: 0 0 auto; display: flex; align-items: center; padding: 0 12px 0 6px; }
+  .row .fin span {
+    min-width: 58px; padding: 6px 11px; border: 1.5px solid var(--line); border-radius: 17px;
+    font-size: 13.5px; font-weight: 600; color: var(--dim); background: var(--card); text-align: center;
   }
-  .row.sub .main { padding-left: 42px; min-height: 46px; }
-  .row.sub .box { width: 19px; height: 19px; border-radius: 6px; }
+  .row .fin:active span { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .row.sub .main { padding-left: 40px; min-height: 46px; }
   .row .t { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
   .row.sub .t { font-size: 15.5px; color: var(--dim); }
-  .row.done .box { background: var(--accent); border-color: var(--accent); }
-  .row.done .box::after {
-    content: ""; position: absolute; left: 50%; top: 48%; width: 5px; height: 9px;
-    border: solid #fff; border-width: 0 2px 2px 0;
-    transform: translate(-50%,-55%) rotate(45deg);
-  }
+  .row.done .fin span { background: var(--accent); border-color: var(--accent); color: #fff; }
   .row.done .t { text-decoration: line-through; opacity: .5; }
+  .row .when { flex: 0 0 auto; font-size: 12.5px; color: var(--dim); font-variant-numeric: tabular-nums; }
   .row.leaving { opacity: 0; transform: translateX(14px); transition: opacity .18s, transform .18s; }
   .kids { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--dim); flex: 0 0 auto; }
 
@@ -150,6 +148,9 @@
   #sheet button:disabled { opacity: .3; }
   #sheet .danger { color: var(--warn); }
   #sheet .primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  #sheet .what { font-size: 14.5px; color: var(--dim); overflow-wrap: anywhere; padding: 2px 2px 0; }
+  #sheet .what b { color: var(--ink); font-weight: 600; }
+  #sheet[data-kind="done"] .live, #sheet[data-kind="live"] .back { display: none; }
 
   /* ---- snackbar ---- */
   #snack {
@@ -203,8 +204,19 @@
     }
     .panel { padding-left: calc((100vw - 560px) / 2); padding-right: calc((100vw - 560px) / 2); }
     .row { border-radius: 10px; overflow: hidden; }
-    .row .main:hover, .row .more:hover, #sheet button:hover:not(:disabled):not(.primary) { background: var(--line); }
+    .row .main:hover, #sheet button:hover:not(:disabled):not(.primary) { background: var(--line); }
+    .row .fin:hover span { border-color: var(--accent); color: var(--accent); }
     #snack { bottom: 86px; }
+  }
+
+  /* ---- phones: four tabs need the full width, so status sits on its own slim row ---- */
+  @media (max-width: 519px) {
+    header { flex-wrap: wrap; row-gap: 6px; padding-bottom: 8px; }
+    .tabs { order: 2; flex: 1 1 100%; }
+    .tabs button { flex: 1 1 0; padding: 8px 4px; }
+    .spacer { display: none; }
+    #status { flex: 1 1 auto; padding-left: 4px; }
+    .icon { width: 34px; height: 30px; }
   }
 
   /* ---- selftest report ---- */
@@ -222,6 +234,8 @@
     <div class="tabs" role="tablist">
       <button role="tab" data-tab="work" aria-selected="true">Work</button>
       <button role="tab" data-tab="home" aria-selected="false">Home</button>
+      <button role="tab" data-tab="someday" aria-selected="false">Someday</button>
+      <button role="tab" data-tab="done" aria-selected="false">Done</button>
     </div>
     <span class="spacer"></span>
     <span id="status" data-s="idle">saved</span>
@@ -237,25 +251,31 @@
     <button type="submit" id="addbtn" aria-label="Add" disabled>+</button>
   </form>
 
-  <div id="sheet" hidden>
-    <form id="edit" autocomplete="off">
+  <div id="sheet" hidden data-kind="live">
+    <div class="what back"></div>
+    <div class="acts back">
+      <button type="button" data-act="to-work">&larr; Work</button>
+      <button type="button" data-act="to-home">&larr; Home</button>
+      <button type="button" data-act="to-someday">&larr; Someday</button>
+    </div>
+    <form id="edit" class="live" autocomplete="off">
       <input id="edit-text" enterkeyhint="done" autocapitalize="sentences" aria-label="Item text">
       <button type="submit" id="edit-save">Save</button>
     </form>
-    <div class="acts">
+    <div class="acts live">
       <button type="button" data-act="up">&uarr; Up</button>
       <button type="button" data-act="down">&darr; Down</button>
       <button type="button" data-act="out">&larr; Outdent</button>
       <button type="button" data-act="in">&rarr; Indent</button>
     </div>
-    <form id="addsub" autocomplete="off">
+    <form id="addsub" class="live" autocomplete="off">
       <input id="sub-text" placeholder="Add a sub-item…" enterkeyhint="done"
              autocapitalize="sentences" aria-label="New sub-item">
       <button type="submit" id="sub-add">Add</button>
     </form>
     <div class="acts">
       <button type="button" data-act="delete" class="danger">Delete</button>
-      <button type="button" data-act="close" class="primary">Done</button>
+      <button type="button" data-act="close" class="primary">Close</button>
     </div>
   </div>
 </div>
@@ -304,8 +324,9 @@
 
   var REPO = 'ericrosenbaum/list';
   var BRANCH = 'main';
-  var ORDER = ['work', 'home', 'done'];
-  var FILES = { work: 'work.md', home: 'home.md', done: 'archive/done.md' };
+  var ORDER = ['work', 'home', 'someday', 'done'];
+  var FILES = { work: 'work.md', home: 'home.md', someday: 'someday.md', done: 'archive/done.md' };
+  var NAMES = { work: 'Work', home: 'Home', someday: 'Someday', done: 'Done' };
 
   // The undo window and the write delay are deliberately the same length: while
   // the snackbar is up the edit is still only a queued intent, so Undo is always
@@ -347,6 +368,14 @@
       localStorage.setItem('list.queue', JSON.stringify(S.queue));
       localStorage.setItem('list.inflight', JSON.stringify(S.inflight));
     } catch (e) { /* private mode / full quota: the queue just won't survive a reload */ }
+  }
+
+  if (!NAMES[S.tab]) S.tab = 'work';
+  // A cache written by an older build doesn't hold every file. Drop it, and the
+  // commit it was read at, so the next load or save fetches the full set.
+  if (S.files && !ORDER.every(function (k) { return typeof S.files[k] === 'string'; })) {
+    S.files = null;
+    S.baseSha = '';
   }
 
   var seq = 0;
@@ -393,7 +422,7 @@
     return btoa(bin);
   }
 
-  // All three files are read at one explicit commit sha, so we can never mix
+  // All the files are read at one explicit commit sha, so we can never mix
   // content from two different commits.
   async function load() {
     var ref = await gh('GET', '/git/ref/heads/' + BRANCH);
@@ -435,11 +464,12 @@
   }
 
   function commitMessage(queue) {
-    var n = { add: 0, toggle: 0, complete: 0, addsub: 0, 'delete': 0, edit: 0, move: 0, indent: 0 };
+    var n = { add: 0, toggle: 0, complete: 0, addsub: 0, 'delete': 0, edit: 0, move: 0, indent: 0, restore: 0 };
     queue.forEach(function (i) { n[i.type] = (n[i.type] || 0) + 1; });
     var parts = [];
     if (n.add + n.addsub) parts.push('add ' + (n.add + n.addsub));
     if (n.complete) parts.push('done ' + n.complete);
+    if (n.restore) parts.push('put back ' + n.restore);
     if (n.toggle) parts.push('tick ' + n.toggle);
     if (n['delete']) parts.push('delete ' + n['delete']);
     if (n.edit) parts.push('reword ' + n.edit);
@@ -504,6 +534,7 @@
         // this batch goes into the commit, so only this batch leaves the queue.
         var batch = S.queue.slice();
         var ids = batch.map(function (q) { return q.id; });
+        if (!S.files) await load();
         var next = window.ListCore.applyIntents(S.files, batch);
         var changed = ORDER.filter(function (k) { return next[k] !== S.files[k]; });
         if (!changed.length) { dropFromQueue(ids); break; }  // every intent was a no-op
@@ -593,15 +624,18 @@
   }
 
   function rowEl(item, isSub) {
-    var row = el('div', 'row' + (isSub ? ' sub' : '') + (item.checked ? ' done' : '')
+    var pile = S.tab === 'done';
+    var row = el('div', 'row' + (isSub ? ' sub' : '') + (item.checked && !pile ? ' done' : '')
       + (isSel(item) ? ' sel' : ''));
     var b = el('button', 'main');
     b.type = 'button';
     // Rows sit as deep as they do in the file.
     var depth = Math.floor(item.indent / 2) - (isSub ? 1 : 0);
-    if (depth > 0) b.style.paddingLeft = ((isSub ? 42 : 18) + depth * 22) + 'px';
-    b.appendChild(el('span', 'box'));
-    b.appendChild(el('span', 't', item.text));
+    if (depth > 0) b.style.paddingLeft = ((isSub ? 40 : 18) + depth * 22) + 'px';
+    var shown = pile && !isSub ? window.ListCore.splitDone(item.text) : { date: '', text: item.text };
+    b.appendChild(el('span', 't', shown.text || '(blank)'));
+    if (shown.date) b.appendChild(el('span', 'when', shown.date.slice(5)));
+    b.setAttribute('aria-label', (pile ? 'Put back or delete: ' : 'Edit, move or delete: ') + (shown.text || 'blank entry'));
     if (!isSub && item.children.length) {
       var open = item.children.filter(function (c) { return !c.checked; }).length;
       b.appendChild(el('span', 'kids', open ? open + ' left' : 'all ticked'));
@@ -611,11 +645,14 @@
     row.dataset.ref = String(rowRefs.push({
       indent: item.indent, text: item.text, nth: item.nth, sub: !!isSub, checked: item.checked
     }) - 1);
-    var more = el('button', 'more', '\u22EF');
-    more.type = 'button';
-    more.setAttribute('aria-label', 'Edit, move or delete: ' + item.text);
     row.appendChild(b);
-    row.appendChild(more);
+    if (!pile) {
+      var fin = el('button', 'fin');
+      fin.type = 'button';
+      fin.setAttribute('aria-label', (item.checked && isSub ? 'Not done: ' : 'Done: ') + item.text);
+      fin.appendChild(el('span', null, item.checked ? '\u2713 Done' : 'Done'));
+      row.appendChild(fin);
+    }
     return row;
   }
 
@@ -637,15 +674,31 @@
     down: function () { return selIntent('move', { dir: 1 }); },
     'in': function () { return selIntent('indent', { dir: 1 }); },
     out: function () { return selIntent('indent', { dir: -1 }); },
-    'delete': function () { return selIntent('delete'); }
+    'delete': function () { return selIntent('delete'); },
+    'to-work': function () { return selIntent('restore', { to: 'work' }); },
+    'to-home': function () { return selIntent('restore', { to: 'home' }); },
+    'to-someday': function () { return selIntent('restore', { to: 'someday' }); }
   };
+
+  // What an edit to the selected item would produce, or null if it would do nothing.
+  function tryOp(files, it) {
+    if (it.type !== 'restore') return window.ListCore.applyOp(files[it.file], it);
+    var r = window.ListCore.applyRestore(files.done, files[it.to], it.indent, it.text, it.nth);
+    return r ? { text: r.done, line: -1 } : null;
+  }
 
   function renderSheet(files) {
     if (S.sel && (!files || S.sel.file !== S.tab || window.ListCore.findTaskLine(
         files[S.tab].split('\n'), S.sel.indent, S.sel.text, S.sel.nth) < 0)) S.sel = null;
     $('#sheet').hidden = !S.sel;
-    $('#add').hidden = !!S.sel;
+    $('#add').hidden = !!S.sel || S.tab === 'done';
     if (!S.sel) { sheetKey = ''; return; }
+    $('#sheet').dataset.kind = S.tab === 'done' ? 'done' : 'live';
+    if (S.tab === 'done') {
+      var what = $('#sheet .what');
+      what.textContent = 'Put back in a list: ';
+      what.appendChild(el('b', null, window.ListCore.splitDone(S.sel.text).text || '(blank entry)'));
+    }
 
     // Only refill the text box when a different item is selected, so a re-render
     // never wipes out what is being typed.
@@ -653,7 +706,7 @@
     if (key !== sheetKey) { $('#edit-text').value = S.sel.text; sheetKey = key; }
     document.querySelectorAll('#sheet [data-act]').forEach(function (b) {
       var make = ACTS[b.dataset.act];
-      b.disabled = !!make && !window.ListCore.applyOp(files[S.tab], make());
+      b.disabled = !!make && !tryOp(files, make());
     });
   }
 
@@ -661,7 +714,7 @@
   function act(intent) {
     var files = projected();
     if (!S.sel || !files) return null;
-    var r = window.ListCore.applyOp(files[S.tab], intent);
+    var r = tryOp(files, intent);
     if (!r) return null;
     var next = r.line < 0 ? null : window.ListCore.refAt(r.text, r.line);
     S.sel = next ? { file: S.tab, indent: next.indent, text: next.text, nth: next.nth } : null;
@@ -707,7 +760,9 @@
     if (!tasks.length) {
       var e = el('div', 'empty');
       e.appendChild(el('b', null, 'Nothing here.'));
-      e.appendChild(el('div', null, 'Nice. Add something below when you\'re ready.'));
+      e.appendChild(el('div', null, S.tab === 'done'
+        ? 'Finished things will pile up here.'
+        : 'Nice. Add something below when you\'re ready.'));
       host.appendChild(e);
       return;
     }
@@ -718,6 +773,7 @@
         return;
       }
       if (node.type === 'note') {
+        if (S.tab === 'done') return;  // the file's own header prose, not part of the pile
         host.appendChild(node.rule ? el('hr', 'rule') : el('div', 'note', node.text));
         return;
       }
@@ -731,8 +787,7 @@
     $('#setup').hidden = !setupOpen;
     if (setupOpen && S.status === 'auth' && S.error) $('#setup-err').textContent = S.error;
 
-    var label = S.tab === 'work' ? 'Work' : 'Home';
-    $('#text').placeholder = 'Add to ' + label + '…';
+    $('#text').placeholder = 'Add to ' + NAMES[S.tab] + '…';
     document.querySelectorAll('.tabs button').forEach(function (b) {
       b.setAttribute('aria-selected', String(b.dataset.tab === S.tab));
     });
@@ -784,9 +839,9 @@
     var ref = rowRefs[Number(row.dataset.ref)];
     if (!ref) return;
 
-    if (ev.target.closest('.more') || S.sel) {
-      // The dots open the sheet; while it is open, tapping a row just moves the
-      // selection, so nothing gets checked off by a stray tap mid-rearrange.
+    if (!ev.target.closest('.fin')) {
+      // Tapping the item itself opens the sheet for it (or closes it again).
+      // Only the Done button finishes anything.
       var same = S.sel && isSel(ref);
       S.sel = same ? null : { file: S.tab, indent: ref.indent, text: ref.text, nth: ref.nth };
       hideSnack();
@@ -824,9 +879,11 @@
     var b = ev.target.closest('[data-act]');
     if (!b || !S.sel) return;
     if (b.dataset.act === 'close') { S.sel = null; render(); return; }
-    var label = S.sel.text;
-    var id = act(ACTS[b.dataset.act]());
-    if (id && b.dataset.act === 'delete') snack('Deleted — ' + label, id);
+    var label = S.tab === 'done' ? window.ListCore.splitDone(S.sel.text).text : S.sel.text;
+    var intent = ACTS[b.dataset.act]();
+    var id = act(intent);
+    if (id && intent.type === 'delete') snack('Deleted — ' + label, id);
+    if (id && intent.type === 'restore') snack('Back in ' + NAMES[intent.to] + ' — ' + label, id);
   });
 
   $('#edit').addEventListener('submit', function (ev) {

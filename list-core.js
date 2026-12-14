@@ -156,9 +156,13 @@ var ListCore = (function () {
   }
 
   function applyAdd(text, taskText) {
+    return insertFirst(text, ['- [ ] ' + taskText]);
+  }
+
+  function insertFirst(text, block) {
     var lines = String(text).split('\n');
     var at = firstTaskSlot(lines);
-    var inserted = ['- [ ] ' + taskText];
+    var inserted = block.slice();
     var rest = lines.slice(at);
     // Keep a blank line between the new item and a section heading below it.
     if (rest.length && HEAD.test(rest[0])) inserted.push('');
@@ -363,6 +367,36 @@ var ListCore = (function () {
     return out.concat(entryLines, ['']).join('\n');
   }
 
+  /* ---------- the done pile ---------- */
+
+  var DATED = /^(\d{4}-\d{2}-\d{2})\s+(.*)$/;
+
+  // A done entry's text is "YYYY-MM-DD  the thing". Entries written by hand may
+  // have no date, in which case the whole text is the task.
+  function splitDone(entryText) {
+    var m = DATED.exec(entryText);
+    return m ? { date: m[1], text: m[2].trim() } : { date: '', text: String(entryText).trim() };
+  }
+
+  // Putting a finished task back: its entry (and the sub-steps under it) leaves
+  // the done pile and becomes the first task of the target list, as an open
+  // checkbox item without the date. Sub-steps keep whatever ticks they had.
+  // Returns { done, target }, or null when the entry is gone or has no text.
+  function applyRestore(doneText, targetText, indent, entryText, nth) {
+    var lines = String(doneText).split('\n');
+    var i = findTaskLine(lines, indent, entryText, nth);
+    if (i < 0) return null;
+    var task = splitDone(entryText).text;
+    if (!task) return null;
+    var j = blockEnd(lines, i);
+    var block = ['- [ ] ' + task];
+    for (var k = i + 1; k <= j; k++) block.push(lines[k].slice(indent));
+    return {
+      done: withoutBlock(lines, i, j).join('\n'),
+      target: insertFirst(targetText, block)
+    };
+  }
+
   /* ---------- intents ---------- */
 
   // An intent is a description of what the user meant, not a diff. Intents are
@@ -370,8 +404,8 @@ var ListCore = (function () {
   // what makes conflict retry correct. Intents whose target has vanished are
   // skipped rather than throwing.
   function applyIntent(files, intent) {
-    var out = { work: files.work, home: files.home, done: files.done };
-    var r;
+    var out = {}, r;
+    for (var k in files) out[k] = files[k];
     if (intent.type === 'add') {
       out[intent.file] = applyAdd(out[intent.file], intent.text);
     } else if (intent.type === 'toggle') {
@@ -380,6 +414,11 @@ var ListCore = (function () {
     } else if (intent.type === 'complete') {
       r = applyComplete(out[intent.file], out.done, intent.text, intent.date, intent.indent, intent.nth);
       if (r) { out[intent.file] = r.source; out.done = r.done; }
+    } else if (intent.type === 'restore') {
+      // `file` is always the done pile here; `to` is the list it goes back to.
+      r = typeof out[intent.to] === 'string' && intent.to !== 'done'
+        ? applyRestore(out.done, out[intent.to], intent.indent, intent.text, intent.nth) : null;
+      if (r) { out.done = r.done; out[intent.to] = r.target; }
     } else {
       r = applyOp(out[intent.file], intent);
       if (r) out[intent.file] = r.text;
@@ -404,6 +443,8 @@ var ListCore = (function () {
     applyAdd: applyAdd,
     applyToggle: applyToggle,
     applyComplete: applyComplete,
+    applyRestore: applyRestore,
+    splitDone: splitDone,
     prependDone: prependDone,
     applyIntent: applyIntent,
     applyIntents: applyIntents

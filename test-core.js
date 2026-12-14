@@ -498,7 +498,56 @@
     eq(out.home, HOME); eq(out.done, DONE);
   });
 
+  /* ---------- putting a finished task back ---------- */
+
+  test('restore moves a done entry to the top of a list, without its date', function () {
+    var r = Core.applyRestore(DONE, WORK, 0, '2026-07-27  second sample entry', 0);
+    eq(diff(DONE, r.done), ['-- [x] 2026-07-27  second sample entry'], 'done');
+    eq(diff(WORK, r.target), ['+- [ ] second sample entry'], 'work');
+    eq(r.target.split('\n').indexOf('- [ ] second sample entry'),
+      Core.applyAdd(WORK, 'x').split('\n').indexOf('- [ ] x'), 'same slot as a new item');
+  });
+
+  test('complete then restore brings the task and its sub-steps back', function () {
+    var c = Core.applyComplete(HOME, DONE, 'weekend trip — 14 Elm Row (walking distance)', DATE, 0, 0);
+    var r = Core.applyRestore(c.done, c.source, 0, DATE + '  weekend trip — 14 Elm Row (walking distance)', 0);
+    eq(r.done, DONE, 'done pile is back as it was');
+    eq(r.target.split('\n').slice(0, 3), [
+      '# Home',
+      '- [ ] weekend trip — 14 Elm Row (walking distance)',
+      '  - [ ] places to eat with kid options'
+    ]);
+    eq(r.target.split('\n').slice().sort(), HOME.split('\n').slice().sort(), 'no line gained or lost');
+  });
+
+  test('restore refuses an entry with no text, and one that is gone', function () {
+    var d = DONE.replace('- [x] 2026-07-27  first sample entry', '- [x] 2026-07-27  ');
+    eq(Core.applyRestore(d, WORK, 0, '2026-07-27  ', 0), null, 'blank entry');
+    eq(Core.applyRestore(DONE, WORK, 0, '2026-07-27  no such entry', 0), null, 'missing entry');
+    eq(Core.splitDone('2026-07-27  a thing'), { date: '2026-07-27', text: 'a thing' });
+    eq(Core.splitDone('undated thing'), { date: '', text: 'undated thing' });
+  });
+
+  test('restore and delete replay as intents, and other lists are carried through', function () {
+    var files = { work: WORK, home: HOME, someday: '# Someday\n\n## Ideas\n- an idea\n', done: DONE };
+    var out = Core.applyIntents(files, [
+      { type: 'restore', file: 'done', to: 'someday', indent: 0, text: '2026-07-27  first sample entry', nth: 0 },
+      { type: 'delete', file: 'done', indent: 0, text: '2026-07-27  second sample entry', nth: 0 },
+      { type: 'restore', file: 'done', to: 'done', indent: 0, text: '2026-07-27  second sample entry', nth: 0 },
+      { type: 'complete', file: 'someday', text: 'an idea', date: DATE, indent: 0, nth: 0 }
+    ]);
+    eq(diff(files.someday, out.someday), ['-- an idea', '+- [ ] first sample entry'], 'someday');
+    eq(diff(DONE, out.done), [
+      '-- [x] 2026-07-27  first sample entry',
+      '-- [x] 2026-07-27  second sample entry',
+      '+- [x] 2026-07-30  an idea'
+    ], 'done');
+    eq(out.work, WORK); eq(out.home, HOME);
+  });
+
   /* ---------- the real files (node only) ---------- */
+
+  var LIVE = ['work', 'home', 'someday'];
 
   // Structural invariants rather than hardcoded expectations, so these keep
   // working as Eric's list changes — and so no real task text lives in this file.
@@ -522,7 +571,7 @@
     });
 
     test('real files: add touches at most one line plus a blank', function () {
-      ['work', 'home'].forEach(function (name) {
+      LIVE.forEach(function (name) {
         var d = diff(files[name], Core.applyAdd(files[name], 'selftest item'));
         ok(d.length <= 2, name + ': diff was ' + JSON.stringify(d));
         ok(d.every(function (l) { return l[0] === '+'; }), name + ': only additions');
@@ -531,7 +580,7 @@
     });
 
     test('real files: add lands as the first task of the first section', function () {
-      ['work', 'home'].forEach(function (name) {
+      LIVE.forEach(function (name) {
         var lines = Core.applyAdd(files[name], 'selftest item').split('\n');
         var at = lines.indexOf('- [ ] selftest item');
         ok(at > 0, name + ': item not found');
@@ -554,7 +603,7 @@
     });
 
     test('real files: completing every top-level task is a clean block move', function () {
-      ['work', 'home'].forEach(function (name) {
+      LIVE.forEach(function (name) {
         Core.buildModel(files[name]).nodes
           .filter(function (n) { return n.type === 'task'; })
           .forEach(function (t) {
@@ -578,11 +627,31 @@
       });
     });
 
+    test('real files: every done entry can be put back cleanly', function () {
+      Core.buildModel(files.done).nodes
+        .filter(function (n) { return n.type === 'task'; })
+        .forEach(function (t) {
+          var task = Core.splitDone(t.text).text;
+          LIVE.forEach(function (name) {
+            var r = Core.applyRestore(files.done, files[name], t.indent, t.text, t.nth);
+            if (!task) { eq(r, null, 'blank entry'); return; }
+            ok(r, 'could not restore an entry to ' + name);
+            var dd = diff(files.done, r.done);
+            ok(dd.every(function (l) { return l[0] === '-'; }), 'done gained lines');
+            eq(dd.length, 1 + t.children.length, 'done diff size');
+            var td = diff(files[name], r.target).filter(function (l) { return l.trim() !== '+'; });
+            ok(td.every(function (l) { return l[0] === '+'; }), name + ' lost lines');
+            eq(td.length, 1 + t.children.length, name + ' diff size');
+            eq(td[0], '+- [ ] ' + task, name + ': restored line');
+          });
+        });
+    });
+
     test('real files: rearranging any task never adds, drops or rewords a line', function () {
       var sorted = function (t, trim) {
         return t.split('\n').map(function (l) { return trim ? l.trim() : l; }).sort();
       };
-      ['work', 'home'].forEach(function (name) {
+      LIVE.forEach(function (name) {
         var all = [];
         Core.buildModel(files[name]).nodes.forEach(function (n) {
           if (n.type === 'task') { all.push(n); n.children.forEach(function (c) { all.push(c); }); }
@@ -611,7 +680,7 @@
     });
 
     test('real files: toggling every subtask rewrites exactly its own line', function () {
-      ['work', 'home'].forEach(function (name) {
+      LIVE.forEach(function (name) {
         Core.buildModel(files[name]).nodes
           .filter(function (n) { return n.type === 'task'; })
           .forEach(function (t) {
@@ -640,7 +709,9 @@
     var fs = require('fs'), path = require('path');
     var dir = path.join(__dirname, '..');
     var read = function (p) { return fs.readFileSync(path.join(dir, p), 'utf8'); };
-    realFileChecks({ work: read('work.md'), home: read('home.md'), done: read('archive/done.md') });
+    realFileChecks({
+      work: read('work.md'), home: read('home.md'), someday: read('someday.md'), done: read('archive/done.md')
+    });
 
     var s = summary();
     s.results.forEach(function (r) {

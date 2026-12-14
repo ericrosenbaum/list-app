@@ -7,7 +7,7 @@
  *
  * Bump VERSION when the shell changes.
  */
-var VERSION = 'list-v3';
+var VERSION = 'list-v4';
 var SHELL = [
   './',
   'index.html',
