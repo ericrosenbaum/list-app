@@ -43,7 +43,7 @@ var ListCore = (function () {
       var h = HEAD.exec(lines[i]);
       if (h) {
         // The level-1 heading is the file title; level 2+ are section dividers.
-        if (h[1].length > 1) nodes.push({ type: 'heading', text: h[2] });
+        if (h[1].length > 1) nodes.push({ type: 'heading', text: h[2], line: i, gap: gapAbove(lines, i) });
         currentTop = null;
         continue;
       }
@@ -52,7 +52,9 @@ var ListCore = (function () {
         currentTop = null;
         var note = lines[i].trim();
         if (note && !/^<!--.*-->$/.test(note)) {
-          nodes.push({ type: 'note', text: note, rule: /^(\*{3,}|-{3,}|_{3,})$/.test(note) });
+          nodes.push({
+            type: 'note', text: note, rule: /^(\*{3,}|-{3,}|_{3,})$/.test(note), line: i, gap: gapAbove(lines, i)
+          });
         }
         continue;
       }
@@ -60,6 +62,7 @@ var ListCore = (function () {
       var item = {
         type: 'task',
         line: i,
+        gap: gapAbove(lines, i),
         indent: m[1].length,
         hasBox: m[2] !== undefined,
         checked: isChecked(m[2]),
@@ -81,6 +84,9 @@ var ListCore = (function () {
     }
     return { lines: lines, nodes: nodes };
   }
+
+  // A blank line above is how the files separate one group of tasks from the next.
+  function gapAbove(lines, i) { return i > 0 && lines[i - 1].trim() === ''; }
 
   // Tasks are addressed by (indent, text) rather than line number: line numbers
   // shift as soon as anything else edits the file, and a queued intent may be
@@ -339,6 +345,90 @@ var ListCore = (function () {
     return { text: lines.join('\n'), line: i };
   }
 
+  /* ---------- placing: drag and drop, and new lines below ---------- */
+
+  // An indent is only how far in a line sits. These two say which indents make
+  // sense at a given spot, in spaces, read off the lines already there so a file
+  // that indents by four keeps indenting by four.
+
+  // Where a new line directly under line i belongs: level with the line's own
+  // sub-items if it has any, otherwise level with the line itself.
+  function belowIndent(text, i) {
+    var lines = String(text).split('\n');
+    var own = TASK.exec(lines[i])[1].length;
+    var next = i + 1 < lines.length ? TASK.exec(lines[i + 1]) : null;
+    return next && next[1].length > own ? next[1].length : own;
+  }
+
+  // The indents a line dropped right after `line` could take, smallest first:
+  // one step in, level with it, or level with anything it sits under. Lines
+  // from..to (the block being moved) are looked past.
+  function indentChoices(text, line, from, to) {
+    var lines = String(text).split('\n');
+    var m = TASK.exec(lines[line]);
+    if (!m) return [0];
+    var cur = m[1].length, out = [cur + 2, cur];
+    for (var p = line - 1; p >= 0 && cur > 0; p--) {
+      if (from !== undefined && p >= from && p <= to) continue;
+      m = TASK.exec(lines[p]);
+      if (!m) break;
+      if (m[1].length < cur) { cur = m[1].length; out.push(cur); }
+    }
+    return out.sort(function (a, b) { return a - b; });
+  }
+
+  // A drop target is named by the exact line it sits next to, plus which one it
+  // is among identical lines — counted without the block being moved, so the
+  // name still fits once that block has been lifted out.
+  function anchorFor(text, line, from, to) {
+    var lines = String(text).split('\n'), nth = 0;
+    for (var p = 0; p < line; p++) {
+      if ((p < from || p > to) && lines[p] === lines[line]) nth++;
+    }
+    return { raw: lines[line], nth: nth };
+  }
+
+  // Move a task (and the lines indented under it) to just after or just before
+  // another line, at a new indent. Everything else stays where it was.
+  function applyPlace(text, indent, taskText, nth, anchor, mode, newIndent) {
+    var lines = String(text).split('\n');
+    var i = findTaskLine(lines, indent, taskText, nth);
+    if (i < 0 || !anchor) return null;
+    var j = blockEnd(lines, i), n = anchor.nth || 0, k = -1, p;
+    for (p = 0; p < lines.length; p++) {
+      if ((p < i || p > j) && lines[p] === anchor.raw && n-- === 0) { k = p; break; }
+    }
+    if (k < 0) return null;
+
+    var d = (newIndent || 0) - indent;
+    var block = lines.slice(i, j + 1).map(function (l) {
+      return d >= 0 ? new Array(d + 1).join(' ') + l : l.slice(-d);
+    });
+    var kept = lines.slice(0, i).concat(lines.slice(j + 1));
+    var pos = k < i ? k : k - block.length;
+    if (i > 0 && i < kept.length && blank(kept[i - 1]) && blank(kept[i])) {
+      kept.splice(i, 1);
+      if (pos > i) pos--;
+    }
+    var at = mode === 'before' ? pos : pos + 1;
+    // Dropped above a section heading: keep the heading set off by a blank line.
+    if (mode === 'before' && HEAD.test(kept[pos])) block.push('');
+    var out = kept.slice(0, at).concat(block, kept.slice(at)).join('\n');
+    return out === String(text) ? null : { text: out, line: at };
+  }
+
+  // A new line directly below a task. With no indent given it lines up with the
+  // task's sub-items if it has any, otherwise with the task.
+  function applyAddAfter(text, indent, taskText, nth, newText, newIndent) {
+    newText = oneLine(newText);
+    var lines = String(text).split('\n');
+    var i = findTaskLine(lines, indent, taskText, nth);
+    if (i < 0 || !newText) return null;
+    if (typeof newIndent !== 'number') newIndent = belowIndent(text, i);
+    lines.splice(i + 1, 0, new Array(newIndent + 1).join(' ') + '- [ ] ' + newText);
+    return { text: lines.join('\n'), line: i + 1 };
+  }
+
   // One entry point for the single-file edits above, used both to apply a
   // queued intent and to ask "would this do anything?" before offering it.
   function applyOp(text, it) {
@@ -348,6 +438,8 @@ var ListCore = (function () {
       case 'delete': return applyDelete(text, it.indent, it.text, it.nth);
       case 'edit': return applyEdit(text, it.indent, it.text, it.nth, it.newText);
       case 'addsub': return applyAddSub(text, it.indent, it.text, it.nth, it.newText);
+      case 'addafter': return applyAddAfter(text, it.indent, it.text, it.nth, it.newText, it.newIndent);
+      case 'place': return applyPlace(text, it.indent, it.text, it.nth, it.anchor, it.mode, it.newIndent);
     }
     return null;
   }
@@ -438,6 +530,9 @@ var ListCore = (function () {
     buildModel: buildModel,
     findTaskLine: findTaskLine,
     refAt: refAt,
+    belowIndent: belowIndent,
+    indentChoices: indentChoices,
+    anchorFor: anchorFor,
     applyOp: applyOp,
     today: today,
     applyAdd: applyAdd,

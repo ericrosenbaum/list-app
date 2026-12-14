@@ -71,7 +71,7 @@
   .icon { width: 38px; height: 38px; border-radius: 10px; font-size: 17px; color: var(--dim); }
   .icon:active { background: var(--line); }
 
-  main { flex: 1 1 auto; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 6px 0 14px; }
+  main { position: relative; flex: 1 1 auto; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 6px 0 14px; }
   .sec {
     padding: 18px 18px 6px; font-size: 11.5px; font-weight: 700; letter-spacing: .09em;
     text-transform: uppercase; color: var(--dim);
@@ -92,7 +92,32 @@
     font-size: 13.5px; font-weight: 600; color: var(--dim); background: var(--card); text-align: center;
   }
   .row .fin:active span { background: var(--accent); border-color: var(--accent); color: #fff; }
-  .row.sub .main { padding-left: 40px; min-height: 46px; }
+  .row.sub .main { min-height: 46px; }
+  /* The handle: drag up or down to reorder, sideways to change the indent. */
+  .row .grip {
+    flex: 0 0 34px; display: grid; place-items: center; color: var(--dim); opacity: .6;
+    cursor: grab; touch-action: none; -webkit-touch-callout: none;
+  }
+  .row .grip:active { opacity: 1; cursor: grabbing; }
+  .row .grip.ghost { visibility: hidden; }
+  .row .grip + .main { padding-left: 2px; }
+  .row.drag { position: relative; z-index: 5; background: var(--card); box-shadow: var(--shadow); }
+  /* Editing happens in the row itself. 17px keeps iOS from zooming in on focus. */
+  .row .edit {
+    flex: 1 1 auto; min-width: 0; display: block; margin: 5px 0; padding: 7px 9px; height: 38px;
+    border: 0; border-radius: 9px; background: var(--card); box-shadow: inset 0 0 0 1.5px var(--accent);
+    outline: none; resize: none; overflow: hidden; font: inherit; font-size: 17px; line-height: 1.4;
+    user-select: text; -webkit-user-select: text;
+  }
+  .gap { height: 10px; }
+  #mark {
+    position: absolute; height: 3px; border-radius: 2px; background: var(--accent);
+    display: none; pointer-events: none; z-index: 6;
+  }
+  #mark::before {
+    content: ""; position: absolute; left: -4px; top: -3px; width: 9px; height: 9px;
+    border-radius: 50%; background: var(--accent);
+  }
   .row .t { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
   .row.sub .t { font-size: 15.5px; color: var(--dim); }
   .row.done .fin span { background: var(--accent); border-color: var(--accent); color: #fff; }
@@ -140,12 +165,13 @@
   }
   #sheet input:focus { border-color: var(--accent); }
   #sheet button {
-    flex: 1 1 0; height: 42px; border-radius: 11px; border: 1px solid var(--line);
+    flex: 1 1 0; min-width: 0; height: 42px; border-radius: 11px; border: 1px solid var(--line);
     font-size: 14.5px; font-weight: 600; white-space: nowrap;
   }
   #sheet form button { flex: 0 0 64px; }
   #sheet button:active { background: var(--line); }
   #sheet button:disabled { opacity: .3; }
+  #sheet .wide { flex: 1.7 1 0; }
   #sheet .danger { color: var(--warn); }
   #sheet .primary { background: var(--accent); border-color: var(--accent); color: #fff; }
   #sheet .what { font-size: 14.5px; color: var(--dim); overflow-wrap: anywhere; padding: 2px 2px 0; }
@@ -252,28 +278,22 @@
   </form>
 
   <div id="sheet" hidden data-kind="live">
+    <div class="acts live">
+      <button type="button" data-act="out" aria-label="Outdent">&larr;</button>
+      <button type="button" data-act="in" aria-label="Indent">&rarr;</button>
+      <button type="button" data-act="up" aria-label="Move up">&uarr;</button>
+      <button type="button" data-act="down" aria-label="Move down">&darr;</button>
+      <button type="button" data-act="new" class="wide">+ Line</button>
+      <button type="button" data-act="delete" class="wide danger">Delete</button>
+      <button type="button" data-act="close" class="wide primary">Close</button>
+    </div>
     <div class="what back"></div>
     <div class="acts back">
       <button type="button" data-act="to-work">&larr; Work</button>
       <button type="button" data-act="to-home">&larr; Home</button>
       <button type="button" data-act="to-someday">&larr; Someday</button>
     </div>
-    <form id="edit" class="live" autocomplete="off">
-      <input id="edit-text" enterkeyhint="done" autocapitalize="sentences" aria-label="Item text">
-      <button type="submit" id="edit-save">Save</button>
-    </form>
-    <div class="acts live">
-      <button type="button" data-act="up">&uarr; Up</button>
-      <button type="button" data-act="down">&darr; Down</button>
-      <button type="button" data-act="out">&larr; Outdent</button>
-      <button type="button" data-act="in">&rarr; Indent</button>
-    </div>
-    <form id="addsub" class="live" autocomplete="off">
-      <input id="sub-text" placeholder="Add a sub-item…" enterkeyhint="done"
-             autocapitalize="sentences" aria-label="New sub-item">
-      <button type="submit" id="sub-add">Add</button>
-    </form>
-    <div class="acts">
+    <div class="acts back">
       <button type="button" data-act="delete" class="danger">Delete</button>
       <button type="button" data-act="close" class="primary">Close</button>
     </div>
@@ -464,16 +484,16 @@
   }
 
   function commitMessage(queue) {
-    var n = { add: 0, toggle: 0, complete: 0, addsub: 0, 'delete': 0, edit: 0, move: 0, indent: 0, restore: 0 };
+    var n = { add: 0, toggle: 0, complete: 0, addsub: 0, addafter: 0, 'delete': 0, edit: 0, move: 0, indent: 0, place: 0, restore: 0 };
     queue.forEach(function (i) { n[i.type] = (n[i.type] || 0) + 1; });
     var parts = [];
-    if (n.add + n.addsub) parts.push('add ' + (n.add + n.addsub));
+    if (n.add + n.addsub + n.addafter) parts.push('add ' + (n.add + n.addsub + n.addafter));
     if (n.complete) parts.push('done ' + n.complete);
     if (n.restore) parts.push('put back ' + n.restore);
     if (n.toggle) parts.push('tick ' + n.toggle);
     if (n['delete']) parts.push('delete ' + n['delete']);
     if (n.edit) parts.push('reword ' + n.edit);
-    if (n.move + n.indent) parts.push('rearrange');
+    if (n.move + n.indent + n.place) parts.push('rearrange');
     return 'list app: ' + (parts.join(', ') || 'edit');
   }
 
@@ -581,11 +601,11 @@
 
   /* ------------------------------------------------------------------ intents */
 
-  function enqueue(intent) {
+  function enqueue(intent, quiet) {
     intent.id = nextId();
     S.queue.push(intent);
     save();
-    render();
+    if (!quiet) render();
     scheduleFlush();
     return intent.id;
   }
@@ -618,50 +638,132 @@
     return n;
   }
 
-  function isSel(item) {
-    return !!S.sel && S.sel.file === S.tab && S.sel.indent === item.indent
-      && S.sel.text === item.text && S.sel.nth === item.nth;
+  function sameRef(a, b) {
+    return !!a && !!b && a.indent === b.indent && a.text === b.text && a.nth === b.nth;
   }
+
+  function isSel(item) { return !!S.sel && S.sel.file === S.tab && sameRef(S.sel, item); }
+
+  var Core = window.ListCore;
+  var GRIP = '<svg width="14" height="18" viewBox="0 0 14 18" aria-hidden="true"><g fill="currentColor">' +
+    '<circle cx="4" cy="4" r="1.6"/><circle cx="10" cy="4" r="1.6"/><circle cx="4" cy="9" r="1.6"/>' +
+    '<circle cx="10" cy="9" r="1.6"/><circle cx="4" cy="14" r="1.6"/><circle cx="10" cy="14" r="1.6"/></g></svg>';
+
+  // An indent is only how far in a row sits.
+  function depthPad(indent) { return Math.floor(indent / 2) * 22; }
 
   function rowEl(item, isSub) {
     var pile = S.tab === 'done';
+    var editing = !pile && isSel(item);
     var row = el('div', 'row' + (isSub ? ' sub' : '') + (item.checked && !pile ? ' done' : '')
       + (isSel(item) ? ' sel' : ''));
-    var b = el('button', 'main');
-    b.type = 'button';
-    // Rows sit as deep as they do in the file.
-    var depth = Math.floor(item.indent / 2) - (isSub ? 1 : 0);
-    if (depth > 0) b.style.paddingLeft = ((isSub ? 40 : 18) + depth * 22) + 'px';
-    var shown = pile && !isSub ? window.ListCore.splitDone(item.text) : { date: '', text: item.text };
-    b.appendChild(el('span', 't', shown.text || '(blank)'));
-    if (shown.date) b.appendChild(el('span', 'when', shown.date.slice(5)));
-    b.setAttribute('aria-label', (pile ? 'Put back or delete: ' : 'Edit, move or delete: ') + (shown.text || 'blank entry'));
-    if (!isSub && item.children.length) {
-      var open = item.children.filter(function (c) { return !c.checked; }).length;
-      b.appendChild(el('span', 'kids', open ? open + ' left' : 'all ticked'));
-    }
+    row.dataset.line = String(item.line);
+    row.style.paddingLeft = depthPad(item.indent) + 'px';
     // Reference by index rather than stuffing task text into a DOM attribute —
     // the list is full of quotes, em dashes and brackets.
-    row.dataset.ref = String(rowRefs.push({
-      indent: item.indent, text: item.text, nth: item.nth, sub: !!isSub, checked: item.checked
-    }) - 1);
-    row.appendChild(b);
+    var ref = { indent: item.indent, text: item.text, nth: item.nth, sub: !!isSub, checked: item.checked };
+    row.dataset.ref = String(rowRefs.push(ref) - 1);
+
+    if (!pile) {
+      var g = el('button', 'grip');
+      g.type = 'button';
+      g.innerHTML = GRIP;
+      g.setAttribute('aria-label', 'Drag to move: ' + item.text);
+      g.addEventListener('pointerdown', function (ev) { startDrag(ev, ref); });
+      row.appendChild(g);
+    }
+
+    if (editing) {
+      row.appendChild(editBox(draft === null ? item.text : draft));
+    } else {
+      var b = el('button', 'main');
+      b.type = 'button';
+      var shown = pile && !isSub ? Core.splitDone(item.text) : { date: '', text: item.text };
+      b.appendChild(el('span', 't', shown.text || '(blank)'));
+      if (shown.date) b.appendChild(el('span', 'when', shown.date.slice(5)));
+      b.setAttribute('aria-label', (pile ? 'Put back or delete: ' : 'Edit: ') + (shown.text || 'blank entry'));
+      if (!isSub && item.children.length) {
+        var open = item.children.filter(function (c) { return !c.checked; }).length;
+        b.appendChild(el('span', 'kids', open ? open + ' left' : 'all ticked'));
+      }
+      row.appendChild(b);
+    }
+
     if (!pile) {
       var fin = el('button', 'fin');
       fin.type = 'button';
       fin.setAttribute('aria-label', (item.checked && isSub ? 'Not done: ' : 'Done: ') + item.text);
-      fin.appendChild(el('span', null, item.checked ? '\u2713 Done' : 'Done'));
+      fin.appendChild(el('span', null, item.checked ? '✓ Done' : 'Done'));
       row.appendChild(fin);
     }
     return row;
   }
 
-  /* ------------------------------------------------------------ item sheet */
+  // The row for a line that is being typed but isn't in the list yet.
+  function freshRow() {
+    var row = el('div', 'row sel' + (S.fresh.indent > 0 ? ' sub' : ''));
+    row.style.paddingLeft = depthPad(S.fresh.indent) + 'px';
+    row.appendChild(el('span', 'grip ghost'));
+    var box = editBox(draft || '');
+    box.placeholder = 'New item…';
+    box.style.marginRight = '12px';
+    row.appendChild(box);
+    return row;
+  }
 
-  // The selected item is held as its address in the file, and re-aimed after
-  // every move so the sheet keeps following the same item.
+  /* --------------------------------------------------------- editing in place */
+
+  // S.sel is the item being edited (or, on the Done tab, the entry selected),
+  // held as its address in the file and re-aimed after every change to it.
+  // S.fresh is a new line being typed below an item: { file, after, indent }.
+  // It only becomes an edit once it has words, so an empty line never reaches
+  // the file. `draft` is what is in the text box, or null when it is untouched.
   S.sel = null;
-  var sheetKey = '';
+  S.fresh = null;
+  var draft = null, wantFocus = false, blurTimer = null, painting = false;
+  var dragging = false, renderPending = false;
+
+  function grow(ta) { ta.style.height = 'auto'; ta.style.height = Math.max(38, ta.scrollHeight) + 'px'; }
+
+  function editBox(value) {
+    var ta = el('textarea', 'edit');
+    ta.id = 'edit-box';
+    ta.rows = 1;
+    ta.value = value;
+    ta.setAttribute('aria-label', 'Item text');
+    ta.setAttribute('enterkeyhint', 'enter');
+    ta.setAttribute('autocapitalize', 'sentences');
+    ta.addEventListener('input', function () { draft = ta.value.replace(/\n/g, ' '); grow(ta); });
+    ta.addEventListener('keydown', editKeys);
+    ta.addEventListener('focus', function () { clearTimeout(blurTimer); });
+    // Tapping away saves and closes. The short wait lets the tap that caused
+    // the blur reach its target before the list is redrawn underneath it.
+    ta.addEventListener('blur', function () {
+      if (painting) return;
+      clearTimeout(blurTimer);
+      blurTimer = setTimeout(closeEdit, 250);
+    });
+    return ta;
+  }
+
+  function editKeys(ev) {
+    if (ev.isComposing) return;
+    var name = null;
+    if (ev.key === 'Enter' && !ev.shiftKey) name = 'new';
+    else if (ev.key === 'Tab') name = ev.shiftKey ? 'out' : 'in';
+    else if (ev.altKey && ev.key === 'ArrowUp') name = 'up';
+    else if (ev.altKey && ev.key === 'ArrowDown') name = 'down';
+    else if (ev.key === 'Escape') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      draft = null; S.sel = null; S.fresh = null;
+      render();
+      return;
+    }
+    if (!name) return;
+    ev.preventDefault();
+    barAct(name);
+  }
 
   function selIntent(type, extra) {
     var it = { type: type, file: S.sel.file, indent: S.sel.indent, text: S.sel.text, nth: S.sel.nth };
@@ -682,44 +784,240 @@
 
   // What an edit to the selected item would produce, or null if it would do nothing.
   function tryOp(files, it) {
-    if (it.type !== 'restore') return window.ListCore.applyOp(files[it.file], it);
-    var r = window.ListCore.applyRestore(files.done, files[it.to], it.indent, it.text, it.nth);
+    if (it.type !== 'restore') return Core.applyOp(files[it.file], it);
+    var r = Core.applyRestore(files.done, files[it.to], it.indent, it.text, it.nth);
     return r ? { text: r.done, line: -1 } : null;
   }
 
+  function lineOf(files, ref) {
+    return Core.findTaskLine(files[ref.file].split('\n'), ref.indent, ref.text, ref.nth);
+  }
+
+  // The indents a new line below S.fresh.after may take, smallest first.
+  function freshChoices(files) {
+    var text = files[S.fresh.file], line = lineOf(files, { file: S.fresh.file,
+      indent: S.fresh.after.indent, text: S.fresh.after.text, nth: S.fresh.after.nth });
+    var c = Core.indentChoices(text, line), dflt = Core.belowIndent(text, line);
+    if (c.indexOf(dflt) < 0) c.push(dflt);
+    if (c.indexOf(S.fresh.indent) < 0) c.push(S.fresh.indent);
+    return c.sort(function (a, b) { return a - b; });
+  }
+
   function renderSheet(files) {
-    if (S.sel && (!files || S.sel.file !== S.tab || window.ListCore.findTaskLine(
-        files[S.tab].split('\n'), S.sel.indent, S.sel.text, S.sel.nth) < 0)) S.sel = null;
-    $('#sheet').hidden = !S.sel;
-    $('#add').hidden = !!S.sel || S.tab === 'done';
-    if (!S.sel) { sheetKey = ''; return; }
+    if (S.sel && (!files || S.sel.file !== S.tab || lineOf(files, S.sel) < 0)) { S.sel = null; draft = null; }
+    if (S.fresh && (!files || S.fresh.file !== S.tab || lineOf(files, { file: S.fresh.file,
+        indent: S.fresh.after.indent, text: S.fresh.after.text, nth: S.fresh.after.nth }) < 0)) {
+      S.fresh = null; draft = null;
+    }
+    var open = !!(S.sel || S.fresh);
+    $('#sheet').hidden = !open;
+    $('#add').hidden = open || S.tab === 'done';
+    if (!open) return;
     $('#sheet').dataset.kind = S.tab === 'done' ? 'done' : 'live';
     if (S.tab === 'done') {
       var what = $('#sheet .what');
       what.textContent = 'Put back in a list: ';
-      what.appendChild(el('b', null, window.ListCore.splitDone(S.sel.text).text || '(blank entry)'));
+      what.appendChild(el('b', null, Core.splitDone(S.sel.text).text || '(blank entry)'));
     }
-
-    // Only refill the text box when a different item is selected, so a re-render
-    // never wipes out what is being typed.
-    var key = [S.sel.file, S.sel.indent, S.sel.nth, S.sel.text].join('\u0000');
-    if (key !== sheetKey) { $('#edit-text').value = S.sel.text; sheetKey = key; }
+    var choices = S.fresh ? freshChoices(files) : null;
     document.querySelectorAll('#sheet [data-act]').forEach(function (b) {
-      var make = ACTS[b.dataset.act];
-      b.disabled = !!make && !tryOp(files, make());
+      var a = b.dataset.act, make = ACTS[a];
+      if (S.fresh) {
+        var at = choices.indexOf(S.fresh.indent);
+        b.disabled = a === 'up' || a === 'down' || (a === 'in' && at >= choices.length - 1) || (a === 'out' && at <= 0);
+      } else {
+        b.disabled = !!make && !tryOp(files, make());
+      }
     });
   }
 
-  // Apply one change to the selected item and keep the sheet on it.
-  function act(intent) {
+  // Apply one change to the selected item and keep the selection on it.
+  function act(intent, quiet) {
     var files = projected();
     if (!S.sel || !files) return null;
     var r = tryOp(files, intent);
     if (!r) return null;
-    var next = r.line < 0 ? null : window.ListCore.refAt(r.text, r.line);
+    var next = r.line < 0 ? null : Core.refAt(r.text, r.line);
     S.sel = next ? { file: S.tab, indent: next.indent, text: next.text, nth: next.nth } : null;
-    if (S.sel) sheetKey = [S.sel.file, S.sel.indent, S.sel.nth, S.sel.text].join('\u0000');
-    return enqueue(intent);
+    return enqueue(intent, quiet);
+  }
+
+  // Save what has been typed. Doesn't redraw: every caller does that next.
+  // Returns the address of the line that was being edited or was just added.
+  function commitEdit() {
+    var text = draft === null ? null : draft.replace(/\s+/g, ' ').trim();
+    draft = null;
+    if (S.fresh) {
+      var f = S.fresh, files = projected();
+      S.fresh = null;
+      if (!text || !files) return null;
+      var intent = { type: 'addafter', file: f.file, indent: f.after.indent, text: f.after.text,
+        nth: f.after.nth, newText: text, newIndent: f.indent };
+      var r = Core.applyOp(files[f.file], intent);
+      if (!r) return null;
+      var made = Core.refAt(r.text, r.line);
+      enqueue(intent, true);
+      return { file: f.file, indent: made.indent, text: made.text, nth: made.nth };
+    }
+    if (S.sel && S.sel.file !== 'done' && text && text !== S.sel.text) {
+      act(selIntent('edit', { newText: text }), true);
+    }
+    return S.sel;
+  }
+
+  function closeEdit() {
+    clearTimeout(blurTimer);
+    if (S.tab !== 'done') commitEdit();
+    S.sel = null; S.fresh = null; draft = null;
+    render();
+  }
+
+  // Start a new line directly below `ref`.
+  function openFresh(ref) {
+    var files = projected(), line = files ? lineOf(files, ref) : -1;
+    S.sel = null;
+    S.fresh = line < 0 ? null : {
+      file: ref.file, after: { indent: ref.indent, text: ref.text, nth: ref.nth },
+      indent: Core.belowIndent(files[ref.file], line)
+    };
+    draft = null;
+    wantFocus = 'end';
+    render();
+  }
+
+  // The buttons under the list and the keys in the text box both come here.
+  function barAct(name) {
+    clearTimeout(blurTimer);
+    var files = projected();
+    if (!files) return;
+    if (name === 'close') { closeEdit(); return; }
+
+    if (S.fresh) {
+      if (name === 'new') {
+        // Return on an empty new line ends the run, like in a notes app.
+        var made = commitEdit();
+        if (made) openFresh(made); else render();
+      } else if (name === 'delete') {
+        S.fresh = null; draft = null;
+        render();
+      } else if (name === 'in' || name === 'out') {
+        var c = freshChoices(files), at = c.indexOf(S.fresh.indent) + (name === 'in' ? 1 : -1);
+        if (c[at] !== undefined) S.fresh.indent = c[at];
+        wantFocus = true;
+        render();
+      }
+      return;
+    }
+
+    if (!S.sel) return;
+    commitEdit();  // typed words first, so the action lands on the reworded line
+    if (!S.sel) { render(); return; }
+    if (name === 'new') { openFresh(S.sel); return; }
+    var label = S.sel.text;
+    wantFocus = name !== 'delete';
+    var id = act(ACTS[name]());
+    if (id && name === 'delete') snack('Deleted — ' + label, id);
+    if (!id) render();
+  }
+
+  /* --------------------------------------------------------------- dragging */
+
+  // Drag a row by its handle: up and down picks the spot, sideways picks the
+  // indent. The lines indented under it come along. Where it will land is
+  // worked out from the file itself, so the green line never promises a spot
+  // the edit can't deliver.
+  function startDrag(ev, ref) {
+    if (ev.button) return;
+    ev.preventDefault();
+    if (S.sel || S.fresh) { closeEdit(); return; }  // finish typing first
+    var files = projected();
+    if (!files || dragging) return;
+    var text = files[S.tab], lines = text.split('\n');
+    var i = Core.findTaskLine(lines, ref.indent, ref.text, ref.nth);
+    if (i < 0) return;
+    var j = i, m;
+    while (j + 1 < lines.length && (m = Core.TASK.exec(lines[j + 1])) && m[1].length > ref.indent) j++;
+
+    var host = $('#list'), mark = $('#mark'), grip = ev.currentTarget;
+    var hostBox = host.getBoundingClientRect(), scroll0 = host.scrollTop;
+    var blockEls = [], rest = [];
+    [].forEach.call(host.querySelectorAll('[data-line]'), function (e) {
+      var ln = Number(e.dataset.line);
+      if (ln >= i && ln <= j) { blockEls.push(e); return; }
+      rest.push({
+        line: ln, box: e.getBoundingClientRect(),
+        task: e.classList.contains('row') ? Core.TASK.exec(lines[ln]) : null
+      });
+    });
+    var sx = ev.clientX, sy = ev.clientY, last = ev, drop = null;
+    dragging = true;
+    blockEls.forEach(function (e) { e.classList.add('drag'); });
+    try { grip.setPointerCapture(ev.pointerId); } catch (e) { /* older browsers */ }
+
+    function gapBetween(a, b) {
+      for (var p = a + 1; p < b; p++) if ((p < i || p > j) && lines[p].trim() === '') return true;
+      return false;
+    }
+
+    function update() {
+      var shift = host.scrollTop - scroll0, y = last.clientY + shift;
+      blockEls.forEach(function (e) { e.style.transform = 'translateY(' + (last.clientY - sy + shift) + 'px)'; });
+      var t = 0;
+      rest.forEach(function (r) { if (y > (r.box.top + r.box.bottom) / 2) t++; });
+      var A = rest[t - 1], B = rest[t], mode, anchor, choices, want, edge;
+      if (!A && !B) { drop = null; return; }
+      if (!A || (B && gapBetween(A.line, B.line) && y > (A.box.bottom + B.box.top) / 2)) {
+        // Above the first row, or the lower half of a gap: it heads the group below.
+        mode = 'before'; anchor = B; choices = [0]; want = 0; edge = B.box.top;
+      } else {
+        mode = 'after'; anchor = A; edge = A.box.bottom;
+        choices = A.task ? Core.indentChoices(text, A.line, i, j) : [0];
+        want = A.task ? A.task[1].length : 0;
+        // Between two rows of one group it lines up with the row below.
+        if (A.task && B && B.task && !gapBetween(A.line, B.line)) {
+          want = B.task[1].length;
+          if (choices.indexOf(want) < 0) { choices.push(want); choices.sort(function (a, b) { return a - b; }); }
+        }
+      }
+      var at = Math.max(0, choices.indexOf(want)) + Math.round((last.clientX - sx) / 28);
+      at = Math.max(0, Math.min(choices.length - 1, at));
+      drop = { line: anchor.line, mode: mode, indent: choices[at] };
+      var left = anchor.box.left - hostBox.left + 22 + depthPad(choices[at]);
+      mark.style.display = 'block';
+      mark.style.top = (edge - hostBox.top + scroll0 - 1) + 'px';
+      mark.style.left = left + 'px';
+      mark.style.width = Math.max(40, anchor.box.right - hostBox.left - 12 - left) + 'px';
+    }
+
+    // Near the top or bottom edge the list scrolls under the finger.
+    var timer = setInterval(function () {
+      var v = last.clientY < hostBox.top + 48 ? -9 : last.clientY > hostBox.bottom - 48 ? 9 : 0;
+      if (!v) return;
+      var before = host.scrollTop;
+      host.scrollTop += v;
+      if (host.scrollTop !== before) update();
+    }, 16);
+
+    function onMove(e) { last = e; update(); }
+    function finish(commit) {
+      clearInterval(timer);
+      grip.removeEventListener('pointermove', onMove);
+      grip.removeEventListener('pointerup', onUp);
+      grip.removeEventListener('pointercancel', onCancel);
+      mark.style.display = 'none';
+      dragging = false;
+      renderPending = false;
+      var intent = commit && drop ? {
+        type: 'place', file: S.tab, indent: ref.indent, text: ref.text, nth: ref.nth,
+        anchor: Core.anchorFor(text, drop.line, i, j), mode: drop.mode, newIndent: drop.indent
+      } : null;
+      if (intent && Core.applyOp(text, intent)) enqueue(intent); else render();
+    }
+    function onUp() { finish(true); }
+    function onCancel() { finish(false); }
+    grip.addEventListener('pointermove', onMove);
+    grip.addEventListener('pointerup', onUp);
+    grip.addEventListener('pointercancel', onCancel);
   }
 
   function paintStatus() {
@@ -767,22 +1065,40 @@
       return;
     }
 
+    function emit(item, isSub) {
+      host.appendChild(rowEl(item, isSub));
+      if (S.fresh && S.fresh.file === S.tab && sameRef(S.fresh.after, item)) host.appendChild(freshRow());
+    }
+
     model.nodes.forEach(function (node) {
+      var n;
       if (node.type === 'heading') {
-        host.appendChild(el('div', 'sec', node.text));
+        n = el('div', 'sec', node.text);
+        n.dataset.line = String(node.line);
+        host.appendChild(n);
         return;
       }
+      if (S.tab === 'done' && node.type === 'note') return;  // the file's own header prose
+      // A blank line in the file shows as a little space between groups.
+      if (node.gap && host.lastChild && !host.lastChild.classList.contains('sec')) host.appendChild(el('div', 'gap'));
       if (node.type === 'note') {
-        if (S.tab === 'done') return;  // the file's own header prose, not part of the pile
-        host.appendChild(node.rule ? el('hr', 'rule') : el('div', 'note', node.text));
+        n = node.rule ? el('hr', 'rule') : el('div', 'note', node.text);
+        n.dataset.line = String(node.line);
+        host.appendChild(n);
         return;
       }
-      host.appendChild(rowEl(node, false));
-      node.children.forEach(function (c) { host.appendChild(rowEl(c, true)); });
+      emit(node, false);
+      node.children.forEach(function (c) { emit(c, true); });
     });
+
+    var mark = el('div');
+    mark.id = 'mark';
+    host.appendChild(mark);
   }
 
   function render() {
+    // Redrawing mid-drag would pull the row out from under the finger.
+    if (dragging) { renderPending = true; return; }
     var setupOpen = !S.token || S.status === 'auth';
     $('#setup').hidden = !setupOpen;
     if (setupOpen && S.status === 'auth' && S.error) $('#setup-err').textContent = S.error;
@@ -796,7 +1112,28 @@
       : 'Everything is synced.';
 
     paintStatus();
+
+    // The text box is rebuilt with everything else, so carry the caret across.
+    var box = $('#edit-box');
+    var had = !!box && document.activeElement === box;
+    var a = had ? box.selectionStart : 0, b = had ? box.selectionEnd : 0;
+    var top = $('#list').scrollTop;
+    painting = true;
     renderList();
+    painting = false;
+    $('#list').scrollTop = top;
+
+    box = $('#edit-box');
+    if (box) {
+      grow(box);
+      if (had || wantFocus) {
+        clearTimeout(blurTimer);
+        box.focus({ preventScroll: true });
+        if (!had || wantFocus === 'end') a = b = box.value.length;
+        try { box.setSelectionRange(a, b); } catch (e) { /* not focusable yet */ }
+      }
+    }
+    wantFocus = false;
     var sel = document.querySelector('.row.sel');
     if (sel && sel.scrollIntoView) sel.scrollIntoView({ block: 'nearest' });
   }
@@ -824,8 +1161,10 @@
 
   document.querySelectorAll('.tabs button').forEach(function (b) {
     b.addEventListener('click', function () {
+      clearTimeout(blurTimer);
+      if (S.tab !== 'done') commitEdit();
+      S.sel = null; S.fresh = null; draft = null;
       S.tab = b.dataset.tab;
-      S.sel = null;
       save();
       hideSnack();
       render();
@@ -835,22 +1174,37 @@
 
   $('#list').addEventListener('click', function (ev) {
     var row = ev.target.closest('.row');
-    if (!row || !S.files) return;
+    if (!row || !S.files || row.dataset.ref === undefined) return;
     var ref = rowRefs[Number(row.dataset.ref)];
-    if (!ref) return;
+    if (!ref || ev.target.closest('.grip') || ev.target.closest('.edit')) return;
+    var pile = S.tab === 'done';
+    clearTimeout(blurTimer);
 
     if (!ev.target.closest('.fin')) {
-      // Tapping the item itself opens the sheet for it (or closes it again).
-      // Only the Done button finishes anything.
-      var same = S.sel && isSel(ref);
-      S.sel = same ? null : { file: S.tab, indent: ref.indent, text: ref.text, nth: ref.nth };
+      if (pile) {
+        // On the Done tab a tap selects the entry, to put it back or delete it.
+        S.sel = isSel(ref) ? null : { file: S.tab, indent: ref.indent, text: ref.text, nth: ref.nth };
+      } else {
+        // Tapping an item's words edits it right there. Only Done finishes anything.
+        commitEdit();
+        S.fresh = null;
+        S.sel = { file: S.tab, indent: ref.indent, text: ref.text, nth: ref.nth };
+        wantFocus = 'end';
+      }
       hideSnack();
       render();
       return;
     }
 
+    // Done. If this is the line being edited, save its new words first and
+    // finish it under those.
+    var mine = isSel(ref);
+    commitEdit();
+    if (mine && S.sel) ref = { indent: S.sel.indent, text: S.sel.text, nth: S.sel.nth, sub: ref.sub, checked: ref.checked };
+    S.sel = null; S.fresh = null; draft = null;
+
     if (ref.sub) {
-      // Sub-steps flip in place so they keep the parent they belong to.
+      // Indented lines are ticked in place, so they stay with the lines around them.
       enqueue({ type: 'toggle', file: S.tab, indent: ref.indent, text: ref.text, nth: ref.nth, checked: !ref.checked });
       return;
     }
@@ -858,7 +1212,7 @@
     // A top-level task is finished: it leaves the live list and joins the wins pile.
     row.classList.add('leaving');
     var id = enqueue({
-      type: 'complete', file: S.tab, indent: ref.indent, text: ref.text, nth: ref.nth, date: window.ListCore.today()
+      type: 'complete', file: S.tab, indent: ref.indent, text: ref.text, nth: ref.nth, date: Core.today()
     });
     snack('Done — ' + ref.text, id);
   });
@@ -875,34 +1229,29 @@
     $('#list').scrollTop = 0;
   });
 
+  // Using a button under the list must not take the caret out of the text box,
+  // or a phone would drop its keyboard between every tap.
+  ['pointerdown', 'mousedown'].forEach(function (type) {
+    $('#sheet').addEventListener(type, function (ev) {
+      if (S.tab !== 'done' && ev.target.closest('button')) ev.preventDefault();
+    });
+  });
+
   $('#sheet').addEventListener('click', function (ev) {
     var b = ev.target.closest('[data-act]');
-    if (!b || !S.sel) return;
+    if (!b) return;
+    if (S.tab !== 'done') { barAct(b.dataset.act); return; }
+    if (!S.sel) return;
     if (b.dataset.act === 'close') { S.sel = null; render(); return; }
-    var label = S.tab === 'done' ? window.ListCore.splitDone(S.sel.text).text : S.sel.text;
+    var label = Core.splitDone(S.sel.text).text;
     var intent = ACTS[b.dataset.act]();
     var id = act(intent);
     if (id && intent.type === 'delete') snack('Deleted — ' + label, id);
     if (id && intent.type === 'restore') snack('Back in ' + NAMES[intent.to] + ' — ' + label, id);
   });
 
-  $('#edit').addEventListener('submit', function (ev) {
-    ev.preventDefault();
-    if (!S.sel) return;
-    if (!act(selIntent('edit', { newText: $('#edit-text').value }))) $('#edit-text').value = S.sel.text;
-    $('#edit-text').blur();
-  });
-
-  $('#addsub').addEventListener('submit', function (ev) {
-    ev.preventDefault();
-    if (!S.sel || !$('#sub-text').value.trim()) return;
-    act(selIntent('addsub', { newText: $('#sub-text').value }));
-    $('#sub-text').value = '';
-    $('#sub-text').focus();  // several sub-items in a row
-  });
-
   document.addEventListener('keydown', function (ev) {
-    if (ev.key === 'Escape' && S.sel) { S.sel = null; render(); }
+    if (ev.key === 'Escape' && (S.sel || S.fresh)) { draft = null; S.sel = null; S.fresh = null; render(); }
   });
 
   $('#text').addEventListener('input', function () {
@@ -958,6 +1307,7 @@
   // than losing a queued edit to a killed tab.
   document.addEventListener('visibilitychange', function () {
     if (document.visibilityState === 'hidden') {
+      if ((S.sel || S.fresh) && S.tab !== 'done') closeEdit();  // save what was being typed
       if (S.queue.length) { hideSnack(); flush(); }
     } else {
       refresh(false);

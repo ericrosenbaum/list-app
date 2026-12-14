@@ -498,6 +498,79 @@
     eq(out.home, HOME); eq(out.done, DONE);
   });
 
+  /* ---------- drag and drop, new lines below ---------- */
+
+  function place(text, indent, t, anchorLine, mode, newIndent, nth) {
+    var lines = text.split('\n');
+    var i = Core.findTaskLine(lines, indent, t, nth || 0), j = i;
+    while (j + 1 < lines.length && Core.TASK.test(lines[j + 1]) && Core.TASK.exec(lines[j + 1])[1].length > indent) j++;
+    return op(text, 'place', indent, t, {
+      nth: nth || 0, anchor: Core.anchorFor(text, anchorLine, i, j), mode: mode, newIndent: newIndent
+    });
+  }
+
+  test('place drops a task and its sub-items after another line', function () {
+    var r = place(OUTLINE, 0, 'a', 7, 'after', 0);
+    eq(r.text.split('\n').slice(4, 9), ['- b', '- a', '  - a1', '  - a2', '']);
+    eq(Core.refAt(r.text, r.line), { indent: 0, text: 'a', nth: 0 });
+    eq(r.text.split('\n').slice().sort(), OUTLINE.split('\n').slice().sort(), 'same lines, new order');
+  });
+
+  test('place can change the indent, taking sub-items along', function () {
+    var r = place(OUTLINE, 0, 'c', 5, 'after', 2);
+    eq(r.text.split('\n').slice(4, 11), ['- a', '  - a1', '  - c', '    - c1', '  - a2', '- b', '']);
+    eq(r.text.split('\n').slice(11, 13), ['## Two', ''], 'the gap it left is closed up');
+    var back = place(r.text, 2, 'c', 9, 'after', 0);
+    eq(back.text.split('\n').slice(4, 11), ['- a', '  - a1', '  - a2', '- b', '- c', '  - c1', '']);
+  });
+
+  test('place before a line starts a group; before a heading keeps the heading set off', function () {
+    var r = place(OUTLINE, 0, 'b', 9, 'before', 0);
+    eq(r.text.split('\n').slice(4, 11), ['- a', '  - a1', '  - a2', '', '- b', '- c', '  - c1']);
+    r = place(OUTLINE, 0, 'd', 2, 'before', 0);
+    eq(r.text.split('\n').slice(0, 5), ['# T', '', '- d', '', '## One']);
+  });
+
+  test('place under a heading, and onto its own spot is a no-op', function () {
+    var r = place(OUTLINE, 0, 'b', 12, 'after', 0);
+    eq(r.text.split('\n').slice(10, 15), ['', '## Two', '- b', '', '- d']);
+    eq(place(OUTLINE, 0, 'b', 6, 'after', 0), null, 'already there');
+    eq(op(OUTLINE, 'place', 0, 'b', { anchor: { raw: '- nope', nth: 0 }, mode: 'after', newIndent: 0 }), null, 'anchor gone');
+    eq(op(OUTLINE, 'place', 0, 'gone', { anchor: { raw: '- a', nth: 0 }, mode: 'after', newIndent: 0 }), null, 'task gone');
+  });
+
+  test('place tells identical anchor lines apart, ignoring the block being moved', function () {
+    var r = place(OUTLINE, 0, 'b', 15, 'after', 0);
+    eq(r.text.split('\n').slice(-4), ['- d', '- a', '- b', '']);
+    var t = '- x\n  - same\n- y\n  - same\n';
+    eq(Core.anchorFor(t, 3, 0, 1), { raw: '  - same', nth: 0 }, 'the moved block does not count');
+    eq(place(t, 0, 'x', 3, 'after', 2).text, '- y\n  - same\n  - x\n    - same\n');
+  });
+
+  test('indent choices are read off the lines above', function () {
+    var t = '- p\n    - q\n        - r\n- s\n\n- u\n';
+    eq(Core.indentChoices(t, 2), [0, 4, 8, 10]);
+    eq(Core.indentChoices(t, 0), [0, 2]);
+    eq(Core.indentChoices(t, 2, 1, 1), [0, 8, 10], 'the moved block is looked past');
+    eq(Core.indentChoices(t, 4), [0], 'not a task');
+    eq(Core.belowIndent(t, 0), 4, 'level with existing sub-items');
+    eq(Core.belowIndent(t, 3), 0);
+  });
+
+  test('a new line below goes directly under the task', function () {
+    eq(diff(OUTLINE, op(OUTLINE, 'addafter', 0, 'b', { newText: 'b2' }).text), ['+- [ ] b2']);
+    eq(op(OUTLINE, 'addafter', 0, 'a', { newText: 'first' }).text.split('\n').slice(4, 7), ['- a', '  - [ ] first', '  - a1']);
+    eq(op(OUTLINE, 'addafter', 2, 'a2', { newText: 'top', newIndent: 0 }).text.split('\n').slice(6, 9), ['  - a2', '- [ ] top', '- b']);
+    eq(op(OUTLINE, 'addafter', 0, 'b', { newText: '  ' }), null, 'empty text is refused');
+    var r = op(OUTLINE, 'addafter', 0, 'b', { newText: 'b2' });
+    eq(Core.refAt(r.text, r.line), { indent: 0, text: 'b2', nth: 0 });
+  });
+
+  test('the model marks where a blank line separates groups', function () {
+    var gaps = Core.buildModel(OUTLINE).nodes.map(function (n) { return (n.text || '') + ':' + n.line + ':' + n.gap; });
+    eq(gaps, ['One:2:true', 'a:4:true', 'b:7:false', 'c:9:true', 'Two:12:true', 'd:14:true', 'a:15:false']);
+  });
+
   /* ---------- putting a finished task back ---------- */
 
   test('restore moves a done entry to the top of a list, without its date', function () {
@@ -675,6 +748,40 @@
           });
           var d = diff(files[name], Core.applyOp(files[name], { type: 'delete', indent: t.indent, text: t.text, nth: t.nth }).text);
           ok(d.every(function (l) { return l[0] === '-'; }), name + ': delete added lines');
+        });
+      });
+    });
+
+    test('real files: dropping any task anywhere keeps every line', function () {
+      var words = function (t) {
+        return t.split('\n').map(function (l) { return l.trim(); }).filter(Boolean).sort();
+      };
+      LIVE.forEach(function (name) {
+        var text = files[name], lines = text.split('\n');
+        var model = Core.buildModel(text), all = [], spots = [];
+        model.nodes.forEach(function (n) {
+          spots.push(n.line);
+          if (n.type === 'task') { all.push(n); n.children.forEach(function (c) { all.push(c); spots.push(c.line); }); }
+        });
+        all.forEach(function (t, ti) {
+          var j = t.line;
+          while (j + 1 < lines.length && Core.TASK.test(lines[j + 1]) && Core.TASK.exec(lines[j + 1])[1].length > t.indent) j++;
+          // A handful of targets per task keeps this quick on a long list.
+          spots.filter(function (s, si) { return (s < t.line || s > j) && (si + ti) % 5 === 0; }).forEach(function (s) {
+            ['after', 'before'].forEach(function (mode) {
+              var choices = mode === 'after' ? Core.indentChoices(text, s, t.line, j) : [0];
+              choices.forEach(function (ind) {
+                var r = Core.applyOp(text, {
+                  type: 'place', indent: t.indent, text: t.text, nth: t.nth,
+                  anchor: Core.anchorFor(text, s, t.line, j), mode: mode, newIndent: ind
+                });
+                if (!r) return;
+                eq(words(r.text), words(text), name + ': place changed a line');
+                var ref = Core.refAt(r.text, r.line);
+                eq([ref.indent, ref.text], [ind, t.text], name + ': place lost track of the task');
+              });
+            });
+          });
         });
       });
     });
