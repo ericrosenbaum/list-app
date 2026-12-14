@@ -27,10 +27,12 @@ var ListCore = (function () {
 
   /* ---------- reading ---------- */
 
-  // Ordered list of headings and top-level tasks (with their children) for
-  // rendering. Anything that isn't a heading or a bullet — blank lines, the
-  // prose in done.md, HTML comments — is simply not in the model, and because
-  // mutations work on the raw lines those lines are never touched.
+  // Ordered list of headings, tasks (with their children) and notes for
+  // rendering. A task's children are the more-indented bullets that follow it
+  // directly; a blank line or a line of prose ends the block, which is exactly
+  // the block applyComplete moves. Lines that aren't headings or bullets come
+  // through as read-only notes so the app shows everything the file holds.
+  // Mutations work on the raw lines, so those lines are never touched.
   function buildModel(text) {
     var lines = String(text).split('\n');
     var nodes = [];
@@ -45,7 +47,14 @@ var ListCore = (function () {
         continue;
       }
       var m = TASK.exec(lines[i]);
-      if (!m) continue;
+      if (!m) {
+        currentTop = null;
+        var note = lines[i].trim();
+        if (note && !/^<!--.*-->$/.test(note)) {
+          nodes.push({ type: 'note', text: note, rule: /^(\*{3,}|-{3,}|_{3,})$/.test(note) });
+        }
+        continue;
+      }
 
       var item = {
         type: 'task',
@@ -57,8 +66,7 @@ var ListCore = (function () {
         children: []
       };
 
-      if (item.indent === 0 || !currentTop) {
-        item.indent = 0;
+      if (!currentTop || item.indent <= currentTop.indent) {
         nodes.push(item);
         currentTop = item;
       } else {
@@ -125,7 +133,7 @@ var ListCore = (function () {
   }
 
   // Returns the new text, or null when the task is no longer in the file
-  // (someone edited it on the Mac in the meantime) so the caller can skip.
+  // (it was finished or reworded somewhere else in the meantime) so the caller can skip.
   //
   // `want` is the desired end state rather than "flip it", which makes replaying
   // a queued toggle idempotent — a blind flip could double-apply after a
@@ -142,19 +150,21 @@ var ListCore = (function () {
     return lines.join('\n');
   }
 
-  // Completing a top-level task removes it *and its sub-steps* from the live
-  // file and moves the whole block to archive/done.md, so sub-steps aren't
-  // silently discarded. Returns null if the task isn't there any more.
-  function applyComplete(sourceText, doneText, taskText, dateStr) {
+  // Completing a task removes it *and its sub-steps* from the live file and
+  // moves the whole block to archive/done.md, so sub-steps aren't silently
+  // discarded. Returns null if the task isn't there any more. `indent` is the
+  // task's own indentation — 0 unless it sits under a line of prose.
+  function applyComplete(sourceText, doneText, taskText, dateStr, indent) {
+    indent = indent || 0;
     var lines = String(sourceText).split('\n');
-    var i = findTaskLine(lines, 0, taskText);
+    var i = findTaskLine(lines, indent, taskText);
     if (i < 0) return null;
 
-    // The block runs to the last consecutively-following indented bullet.
+    // The block runs to the last consecutively-following deeper bullet.
     var j = i;
     while (j + 1 < lines.length) {
       var m = TASK.exec(lines[j + 1]);
-      if (!m || m[1].length === 0) break;
+      if (!m || m[1].length <= indent) break;
       j++;
     }
 
@@ -167,7 +177,7 @@ var ListCore = (function () {
 
     // Two spaces after the date, matching the existing entries in done.md.
     var entry = ['- [x] ' + dateStr + '  ' + taskText];
-    for (var k = 1; k < block.length; k++) entry.push(block[k]);
+    for (var k = 1; k < block.length; k++) entry.push(block[k].slice(indent));
 
     return { source: kept.join('\n'), done: prependDone(doneText, entry) };
   }
@@ -202,7 +212,7 @@ var ListCore = (function () {
       r = applyToggle(out[intent.file], intent.indent, intent.text, intent.checked);
       if (r !== null) out[intent.file] = r;
     } else if (intent.type === 'complete') {
-      r = applyComplete(out[intent.file], out.done, intent.text, intent.date);
+      r = applyComplete(out[intent.file], out.done, intent.text, intent.date, intent.indent);
       if (r) { out[intent.file] = r.source; out.done = r.done; }
     }
     return out;

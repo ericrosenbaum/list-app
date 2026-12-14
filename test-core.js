@@ -372,7 +372,7 @@
   test('an intent whose target vanished is skipped, later intents still apply', function () {
     var files = { work: WORK, home: HOME, done: DONE };
     var out = Core.applyIntents(files, [
-      { type: 'toggle', file: 'work', indent: 2, text: 'deleted on the Mac', checked: true },
+      { type: 'toggle', file: 'work', indent: 2, text: 'deleted elsewhere', checked: true },
       { type: 'add', file: 'work', text: 'still works' }
     ]);
     eq(diff(WORK, out.work), ['+- [ ] still works'], 'survivor applied');
@@ -383,6 +383,23 @@
     var q = [{ type: 'toggle', file: 'work', indent: 2, text: 'add a back button', checked: true }];
     eq(Core.applyIntents(Core.applyIntents(files, q), q).work,
       Core.applyIntents(files, q).work, 'stable replay');
+  });
+
+  test('prose ends a block: bullets under it are their own tasks, prose is a note', function () {
+    var text = ['# T', '- parent', '  - child', '', '  some thoughts', '  - idea one', '    - detail', '  - idea two', '***'].join('\n');
+    var nodes = Core.buildModel(text).nodes;
+    eq(nodes.map(function (n) { return n.type + ':' + n.text + (n.children ? ':' + n.children.length : ''); }),
+      ['task:parent:1', 'note:some thoughts', 'task:idea one:1', 'task:idea two:0', 'note:***']);
+    ok(nodes[4].rule, 'a row of asterisks is a divider');
+
+    // Completing the parent takes only its own block, not the ideas below.
+    var r = Core.applyComplete(text, '- [x] 2020-01-01  old', 'parent', '2020-01-02', 0);
+    eq(diff(text, r.source), ['-- parent', '-  - child']);
+
+    // Completing an indented task takes its block and archives it un-indented.
+    r = Core.applyComplete(text, '- [x] 2020-01-01  old', 'idea one', '2020-01-02', 2);
+    eq(diff(text, r.source), ['-  - idea one', '-    - detail']);
+    eq(r.done.split('\n').slice(0, 2), ['- [x] 2020-01-02  idea one', '  - detail']);
   });
 
   /* ---------- the real files (node only) ---------- */
@@ -445,7 +462,7 @@
         Core.buildModel(files[name]).nodes
           .filter(function (n) { return n.type === 'task'; })
           .forEach(function (t) {
-            var r = Core.applyComplete(files[name], files.done, t.text, DATE);
+            var r = Core.applyComplete(files[name], files.done, t.text, DATE, t.indent);
             ok(r, name + ': could not complete a task');
 
             // Nothing may be ADDED to the live file, and the removals must be
@@ -460,6 +477,7 @@
             ok(dd.every(function (l) { return l[0] === '+'; }), name + ': archive lost lines');
             eq(dd.length, 1 + t.children.length, name + ': archive diff size');
             eq(dd[0], '+- [x] ' + DATE + '  ' + t.text, name + ': entry line');
+            ok(!/^\+\s/.test(dd[0]), name + ': entry is not indented');
           });
       });
     });

@@ -101,6 +101,9 @@
   .row.leaving { opacity: 0; transform: translateX(14px); transition: opacity .18s, transform .18s; }
   .kids { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--dim); flex: 0 0 auto; }
 
+  .note { padding: 8px 18px 4px; font-size: 15px; color: var(--dim); overflow-wrap: anywhere; }
+  .rule { margin: 14px 18px; border: 0; border-top: 1px solid var(--line); }
+
   .empty { padding: 60px 30px; text-align: center; color: var(--dim); }
   .empty b { display: block; font-size: 19px; color: var(--ink); margin-bottom: 6px; }
 
@@ -164,6 +167,19 @@
   .btn:disabled { opacity: .5; }
   .err { color: var(--warn); font-size: 14.5px; min-height: 20px; margin: 8px 0 0; }
 
+  /* ---- wide screens: the same single column, centred ---- */
+  @media (min-width: 720px) {
+    :root { --col: 680px; --tap: 44px; }
+    header, main, form#add {
+      padding-left: max(14px, calc((100vw - var(--col)) / 2));
+      padding-right: max(14px, calc((100vw - var(--col)) / 2));
+    }
+    .panel { padding-left: calc((100vw - 560px) / 2); padding-right: calc((100vw - 560px) / 2); }
+    .row { border-radius: 10px; }
+    .row:hover { background: var(--line); }
+    #snack { bottom: 86px; }
+  }
+
   /* ---- selftest report ---- */
   #selftest { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
   #selftest .t-ok { color: var(--accent); }
@@ -213,7 +229,7 @@
          autocorrect="off" spellcheck="false" aria-label="GitHub token">
   <p class="err" id="setup-err"></p>
   <button class="btn" id="connect">Connect</button>
-  <p>The token is stored only on this device, in this browser. If you lose the phone,
+  <p>The token is stored only on this device, in this browser. If you lose the device,
      revoke it on GitHub.</p>
 </div>
 
@@ -265,6 +281,9 @@
     files: ls('files', null),   // last known server content, keyed work/home/done
     baseSha: ls('baseSha', ''), // the commit S.files was read at
     queue: ls('queue', []),     // pending intents
+    // A commit we asked GitHub to make but never heard back about — the tab was
+    // closed or the connection dropped mid-save. { sha, ids } or null.
+    inflight: ls('inflight', null),
     status: 'idle',
     error: '',
     loadedAt: 0
@@ -277,6 +296,7 @@
       localStorage.setItem('list.files', JSON.stringify(S.files));
       localStorage.setItem('list.baseSha', JSON.stringify(S.baseSha));
       localStorage.setItem('list.queue', JSON.stringify(S.queue));
+      localStorage.setItem('list.inflight', JSON.stringify(S.inflight));
     } catch (e) { /* private mode / full quota: the queue just won't survive a reload */ }
   }
 
@@ -342,7 +362,7 @@
   // One commit for all changed files. Checking off a task edits both the live
   // list and the archive, and the Contents API is per-file, so a tree commit is
   // what keeps that from being two half-applied commits.
-  async function commit(next, changed, message) {
+  async function commit(next, changed, message, ids) {
     var base = await gh('GET', '/git/commits/' + S.baseSha);
     var blobs = await Promise.all(changed.map(function (k) {
       return gh('POST', '/git/blobs', { content: b64(next[k]), encoding: 'base64' });
@@ -356,7 +376,12 @@
     var c = await gh('POST', '/git/commits', {
       message: message, tree: tree.sha, parents: [S.baseSha]
     });
+    // Written down before the branch moves: if we never see the reply, the next
+    // run can ask GitHub whether this commit landed instead of sending it again.
+    S.inflight = { sha: c.sha, ids: ids };
+    save();
     await gh('PATCH', '/git/refs/heads/' + BRANCH, { sha: c.sha, force: false });
+    S.inflight = null;
     return c.sha;
   }
 
@@ -367,7 +392,29 @@
     if (n.add) parts.push('add ' + n.add);
     if (n.complete) parts.push('done ' + n.complete);
     if (n.toggle) parts.push('tick ' + n.toggle);
-    return 'list from phone: ' + (parts.join(', ') || 'edit');
+    return 'list app: ' + (parts.join(', ') || 'edit');
+  }
+
+  function dropFromQueue(ids) {
+    S.queue = S.queue.filter(function (q) { return ids.indexOf(q.id) < 0; });
+  }
+
+  // Did the commit we lost track of make it onto the branch? If so its edits are
+  // already in the list and replaying them would add the same item twice.
+  async function settleInflight() {
+    if (!S.inflight) return;
+    var landed = false;
+    try {
+      var cmp = await gh('GET', '/compare/' + S.inflight.sha + '...' + BRANCH);
+      landed = cmp.status === 'ahead' || cmp.status === 'identical';
+    } catch (e) {
+      // GitHub can't find the commit at all: it was never created, so nothing landed.
+      if (e.kind !== 'auth' || !/cannot see/.test(e.message)) throw e;
+    }
+    if (landed) dropFromQueue(S.inflight.ids);
+    S.inflight = null;
+    save();
+    if (landed) await load();
   }
 
   /* ------------------------------------------------------------------- sync */
@@ -387,33 +434,41 @@
 
   async function flush() {
     clearTimeout(flushTimer);
-    if (busy || !S.queue.length || !S.token) return;
+    if (!S.queue.length || !S.token) return;
+    if (busy) { scheduleFlush(); return; }  // try again once the current save or load is done
     busy = true;
     setStatus('saving');
     try {
-      for (var attempt = 0; attempt < 3; attempt++) {
-        // The Mac watcher pushes to this same branch every few seconds. If the
-        // branch has moved since we read the files, re-read before building a
-        // commit — otherwise we'd write stale content over its changes and the
-        // ref update would still fast-forward cleanly.
+      await settleInflight();
+      for (var attempt = 0; attempt < 3 && S.queue.length; attempt++) {
+        // Other devices and Claude sessions push to this same branch. If it has
+        // moved since we read the files, re-read before building a commit —
+        // otherwise we'd write stale content over their changes and the ref
+        // update would still fast-forward cleanly.
         var ref = await gh('GET', '/git/ref/heads/' + BRANCH);
         if (ref.object.sha !== S.baseSha) await load();
 
-        var next = window.ListCore.applyIntents(S.files, S.queue);
+        // Saving takes a second or two and more edits can arrive meanwhile. Only
+        // this batch goes into the commit, so only this batch leaves the queue.
+        var batch = S.queue.slice();
+        var ids = batch.map(function (q) { return q.id; });
+        var next = window.ListCore.applyIntents(S.files, batch);
         var changed = ORDER.filter(function (k) { return next[k] !== S.files[k]; });
-        if (!changed.length) { S.queue = []; break; }  // every intent was a no-op
+        if (!changed.length) { dropFromQueue(ids); break; }  // every intent was a no-op
 
         try {
-          S.baseSha = await commit(next, changed, commitMessage(S.queue));
+          S.baseSha = await commit(next, changed, commitMessage(batch), ids);
           S.files = next;
-          S.queue = [];
+          dropFromQueue(ids);
           break;
         } catch (e) {
           if (e.kind !== 'conflict' || attempt === 2) throw e;
+          S.inflight = null;  // GitHub said no, so that commit certainly didn't land
           await load();  // someone pushed between our read and our ref update
         }
       }
       setStatus('idle');
+      if (S.queue.length) scheduleFlush();  // edits that arrived during the save
     } catch (e) {
       setStatus(e.kind === 'auth' ? 'auth' : e.kind === 'net' ? 'offline' : 'error', e.message);
     } finally {
@@ -483,6 +538,9 @@
   function rowEl(item, isSub) {
     var b = el('button', 'row' + (isSub ? ' sub' : '') + (item.checked ? ' done' : ''));
     b.type = 'button';
+    // Rows sit as deep as they do in the file.
+    var depth = Math.floor(item.indent / 2) - (isSub ? 1 : 0);
+    if (depth > 0) b.style.paddingLeft = ((isSub ? 42 : 18) + depth * 22) + 'px';
     b.appendChild(el('span', 'box'));
     b.appendChild(el('span', 't', item.text));
     if (!isSub && item.children.length) {
@@ -542,6 +600,10 @@
     model.nodes.forEach(function (node) {
       if (node.type === 'heading') {
         host.appendChild(el('div', 'sec', node.text));
+        return;
+      }
+      if (node.type === 'note') {
+        host.appendChild(node.rule ? el('hr', 'rule') : el('div', 'note', node.text));
         return;
       }
       host.appendChild(rowEl(node, false));
@@ -613,7 +675,7 @@
     // A top-level task is finished: it leaves the live list and joins the wins pile.
     row.classList.add('leaving');
     var id = enqueue({
-      type: 'complete', file: S.tab, text: ref.text, date: window.ListCore.today()
+      type: 'complete', file: S.tab, indent: ref.indent, text: ref.text, date: window.ListCore.today()
     });
     snack('Done — ' + ref.text, id);
   });
@@ -649,6 +711,7 @@
   $('#signout').addEventListener('click', function () {
     if (S.queue.length && !confirm(S.queue.length + ' change(s) have not synced yet. Remove the token anyway?')) return;
     S.token = '';
+    S.inflight = null;
     save();
     $('#settings').hidden = true;
     setStatus('idle');
