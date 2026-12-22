@@ -46,7 +46,7 @@
   function ok(cond, what) { if (!cond) throw new Error(what || 'expected truthy'); }
 
   // Minimal LCS diff over lines. Returns entries like "-old line" / "+new line",
-  // so an expected diff of ["+- [ ] thing"] literally means "one line was added
+  // so an expected diff of ["+- thing"] literally means "one line was added
   // and nothing else in the file moved".
   function diff(beforeText, afterText) {
     var a = String(beforeText).split('\n'), b = String(afterText).split('\n');
@@ -175,60 +175,60 @@
 
   test('add becomes the first task of the first section', function () {
     var after = Core.applyAdd(WORK, 'book flights');
-    eq(diff(WORK, after), ['+- [ ] book flights'], 'work add diff');
+    eq(diff(WORK, after), ['+- book flights'], 'work add diff');
     // Directly under "## This week", above the section's existing first task.
     eq(after.split('\n').slice(2, 5),
-      ['## This week', '- [ ] book flights', '- send the invoice'], 'position');
+      ['## This week', '- book flights', '- send the invoice'], 'position');
   });
 
   test('add to a file with no sections becomes the first task', function () {
     var after = Core.applyAdd(HOME, 'pick up prescription');
-    eq(diff(HOME, after), ['+- [ ] pick up prescription'], 'home add diff');
-    eq(after.split('\n')[1], '- [ ] pick up prescription', 'straight under the title');
+    eq(diff(HOME, after), ['+- pick up prescription'], 'home add diff');
+    eq(after.split('\n')[1], '- pick up prescription', 'straight under the title');
   });
 
   test('add descends into the first section even with no blank line', function () {
     var tight = '# Work\n## This week\n- a\n';
-    eq(diff(tight, Core.applyAdd(tight, 'new')), ['+- [ ] new'], 'no stray blank');
-    eq(Core.applyAdd(tight, 'new'), '# Work\n## This week\n- [ ] new\n- a\n', 'exact text');
+    eq(diff(tight, Core.applyAdd(tight, 'new')), ['+- new'], 'no stray blank');
+    eq(Core.applyAdd(tight, 'new'), '# Work\n## This week\n- new\n- a\n', 'exact text');
   });
 
   // The blank-line guard is still reachable: an empty first section followed by a
   // sibling heading would otherwise glue the new item to that heading.
   test('add keeps a blank line before an immediately following heading', function () {
     var empty = '# Work\n## This week\n## Priorities\n- a\n';
-    eq(diff(empty, Core.applyAdd(empty, 'new')), ['+- [ ] new', '+'], 'blank inserted');
+    eq(diff(empty, Core.applyAdd(empty, 'new')), ['+- new', '+'], 'blank inserted');
     eq(Core.applyAdd(empty, 'new'),
-      '# Work\n## This week\n- [ ] new\n\n## Priorities\n- a\n', 'exact text');
+      '# Work\n## This week\n- new\n\n## Priorities\n- a\n', 'exact text');
   });
 
   test('add does not cross into a sibling section when the first one is empty', function () {
     var empty = '# Work\n\n## This week\n\n## Priorities\n- a\n';
     var after = Core.applyAdd(empty, 'new');
-    eq(after.split('\n').slice(2, 5), ['## This week', '- [ ] new', ''], 'stays in This week');
+    eq(after.split('\n').slice(2, 5), ['## This week', '- new', ''], 'stays in This week');
     ok(after.indexOf('## Priorities\n- a') > -1, 'Priorities untouched');
   });
 
   test('add ignores a deeper heading that comes after real tasks', function () {
     var later = '# Work\n## This week\n- a\n### Notes\n- b\n';
     var after = Core.applyAdd(later, 'new');
-    eq(diff(later, after), ['+- [ ] new'], 'one line');
-    eq(after.split('\n')[2], '- [ ] new', 'above the first task, not under Notes');
+    eq(diff(later, after), ['+- new'], 'one line');
+    eq(after.split('\n')[2], '- new', 'above the first task, not under Notes');
   });
 
   test('add to a file with no heading goes to the very top', function () {
     var bare = '- a\n- b\n';
-    eq(diff(bare, Core.applyAdd(bare, 'new')), ['+- [ ] new'], 'no-heading add');
+    eq(diff(bare, Core.applyAdd(bare, 'new')), ['+- new'], 'no-heading add');
   });
 
   test('two adds put the newest on top', function () {
     var after = Core.applyAdd(Core.applyAdd(HOME, 'first'), 'second');
-    eq(after.split('\n').slice(1, 3), ['- [ ] second', '- [ ] first'], 'newest first');
+    eq(after.split('\n').slice(1, 3), ['- second', '- first'], 'newest first');
   });
 
   test('add preserves text verbatim, including markdown-ish characters', function () {
     var odd = 'email "Bob" — re: [draft] 50% off';
-    eq(diff(HOME, Core.applyAdd(HOME, odd)), ['+- [ ] ' + odd], 'verbatim text');
+    eq(diff(HOME, Core.applyAdd(HOME, odd)), ['+- ' + odd], 'verbatim text');
   });
 
   /* ---------- toggle ---------- */
@@ -244,9 +244,12 @@
       ['-  - decide on the criteria', '+  - [x] decide on the criteria'], 'plain subtask toggle');
   });
 
-  test('unchecking restores the unchecked box', function () {
+  test('unchecking leaves a plain bullet, with no empty box', function () {
     var checked = Core.applyToggle(WORK, 2, 'add a back button', true);
-    eq(Core.applyToggle(checked, 2, 'add a back button', false), WORK, 'round trip back to original');
+    eq(diff(WORK, Core.applyToggle(checked, 2, 'add a back button', false)),
+      ['-  - [ ] add a back button', '+  - add a back button'], 'box removed');
+    var plain = Core.applyToggle(WORK, 2, 'decide on the criteria', true);
+    eq(Core.applyToggle(plain, 2, 'decide on the criteria', false), WORK, 'plain bullet round trip');
   });
 
   test('toggle is idempotent, so replaying a queued intent is safe', function () {
@@ -358,7 +361,7 @@
       { type: 'toggle', file: 'work', indent: 2, text: 'add a back button', checked: true },
       { type: 'complete', file: 'work', text: 'renew the domain', date: DATE }
     ]);
-    eq(diff(HOME, out.home), ['+- [ ] buy milk'], 'home');
+    eq(diff(HOME, out.home), ['+- buy milk'], 'home');
     eq(diff(WORK, out.work), [
       '-  - [ ] add a back button',
       '+  - [x] add a back button',
@@ -375,7 +378,7 @@
       { type: 'toggle', file: 'work', indent: 2, text: 'deleted elsewhere', checked: true },
       { type: 'add', file: 'work', text: 'still works' }
     ]);
-    eq(diff(WORK, out.work), ['+- [ ] still works'], 'survivor applied');
+    eq(diff(WORK, out.work), ['+- still works'], 'survivor applied');
   });
 
   test('replaying the whole queue twice is stable for toggles and adds', function () {
@@ -483,9 +486,9 @@
   });
 
   test('add sub-item goes at the end of the task\'s block', function () {
-    eq(diff(OUTLINE, op(OUTLINE, 'addsub', 0, 'a', { newText: 'a3' }).text), ['+  - [ ] a3']);
-    eq(op(OUTLINE, 'addsub', 0, 'a', { newText: 'a3' }).text.split('\n').slice(6, 9), ['  - a2', '  - [ ] a3', '- b']);
-    eq(diff(OUTLINE, op(OUTLINE, 'addsub', 2, 'a1', { newText: 'deep' }).text), ['+    - [ ] deep']);
+    eq(diff(OUTLINE, op(OUTLINE, 'addsub', 0, 'a', { newText: 'a3' }).text), ['+  - a3']);
+    eq(op(OUTLINE, 'addsub', 0, 'a', { newText: 'a3' }).text.split('\n').slice(6, 9), ['  - a2', '  - a3', '- b']);
+    eq(diff(OUTLINE, op(OUTLINE, 'addsub', 2, 'a1', { newText: 'deep' }).text), ['+    - deep']);
   });
 
   test('rearranging intents replay through applyIntents', function () {
@@ -558,9 +561,9 @@
   });
 
   test('a new line below goes directly under the task', function () {
-    eq(diff(OUTLINE, op(OUTLINE, 'addafter', 0, 'b', { newText: 'b2' }).text), ['+- [ ] b2']);
-    eq(op(OUTLINE, 'addafter', 0, 'a', { newText: 'first' }).text.split('\n').slice(4, 7), ['- a', '  - [ ] first', '  - a1']);
-    eq(op(OUTLINE, 'addafter', 2, 'a2', { newText: 'top', newIndent: 0 }).text.split('\n').slice(6, 9), ['  - a2', '- [ ] top', '- b']);
+    eq(diff(OUTLINE, op(OUTLINE, 'addafter', 0, 'b', { newText: 'b2' }).text), ['+- b2']);
+    eq(op(OUTLINE, 'addafter', 0, 'a', { newText: 'first' }).text.split('\n').slice(4, 7), ['- a', '  - first', '  - a1']);
+    eq(op(OUTLINE, 'addafter', 2, 'a2', { newText: 'top', newIndent: 0 }).text.split('\n').slice(6, 9), ['  - a2', '- top', '- b']);
     eq(op(OUTLINE, 'addafter', 0, 'b', { newText: '  ' }), null, 'empty text is refused');
     var r = op(OUTLINE, 'addafter', 0, 'b', { newText: 'b2' });
     eq(Core.refAt(r.text, r.line), { indent: 0, text: 'b2', nth: 0 });
@@ -576,9 +579,9 @@
   test('restore moves a done entry to the top of a list, without its date', function () {
     var r = Core.applyRestore(DONE, WORK, 0, '2026-07-27  second sample entry', 0);
     eq(diff(DONE, r.done), ['-- [x] 2026-07-27  second sample entry'], 'done');
-    eq(diff(WORK, r.target), ['+- [ ] second sample entry'], 'work');
-    eq(r.target.split('\n').indexOf('- [ ] second sample entry'),
-      Core.applyAdd(WORK, 'x').split('\n').indexOf('- [ ] x'), 'same slot as a new item');
+    eq(diff(WORK, r.target), ['+- second sample entry'], 'work');
+    eq(r.target.split('\n').indexOf('- second sample entry'),
+      Core.applyAdd(WORK, 'x').split('\n').indexOf('- x'), 'same slot as a new item');
   });
 
   test('complete then restore brings the task and its sub-steps back', function () {
@@ -587,10 +590,12 @@
     eq(r.done, DONE, 'done pile is back as it was');
     eq(r.target.split('\n').slice(0, 3), [
       '# Home',
-      '- [ ] weekend trip — 14 Elm Row (walking distance)',
+      '- weekend trip — 14 Elm Row (walking distance)',
       '  - [ ] places to eat with kid options'
     ]);
-    eq(r.target.split('\n').slice().sort(), HOME.split('\n').slice().sort(), 'no line gained or lost');
+    // The task comes back as a plain bullet, so compare against HOME with that one box gone.
+    var plainHome = HOME.replace('- [ ] weekend trip', '- weekend trip');
+    eq(r.target.split('\n').slice().sort(), plainHome.split('\n').slice().sort(), 'no line gained or lost');
   });
 
   test('restore refuses an entry with no text, and one that is gone', function () {
@@ -609,7 +614,7 @@
       { type: 'restore', file: 'done', to: 'done', indent: 0, text: '2026-07-27  second sample entry', nth: 0 },
       { type: 'complete', file: 'someday', text: 'an idea', date: DATE, indent: 0, nth: 0 }
     ]);
-    eq(diff(files.someday, out.someday), ['-- an idea', '+- [ ] first sample entry'], 'someday');
+    eq(diff(files.someday, out.someday), ['-- an idea', '+- first sample entry'], 'someday');
     eq(diff(DONE, out.done), [
       '-- [x] 2026-07-27  first sample entry',
       '-- [x] 2026-07-27  second sample entry',
@@ -648,14 +653,14 @@
         var d = diff(files[name], Core.applyAdd(files[name], 'selftest item'));
         ok(d.length <= 2, name + ': diff was ' + JSON.stringify(d));
         ok(d.every(function (l) { return l[0] === '+'; }), name + ': only additions');
-        ok(d[0] === '+- [ ] selftest item', name + ': ' + d[0]);
+        ok(d[0] === '+- selftest item', name + ': ' + d[0]);
       });
     });
 
     test('real files: add lands as the first task of the first section', function () {
       LIVE.forEach(function (name) {
         var lines = Core.applyAdd(files[name], 'selftest item').split('\n');
-        var at = lines.indexOf('- [ ] selftest item');
+        var at = lines.indexOf('- selftest item');
         ok(at > 0, name + ': item not found');
 
         // Every line above the new item is a heading or blank — i.e. it really is
@@ -715,7 +720,7 @@
             var td = diff(files[name], r.target).filter(function (l) { return l.trim() !== '+'; });
             ok(td.every(function (l) { return l[0] === '+'; }), name + ' lost lines');
             eq(td.length, 1 + t.children.length, name + ' diff size');
-            eq(td[0], '+- [ ] ' + task, name + ': restored line');
+            eq(td[0], '+- ' + task, name + ': restored line');
           });
         });
     });

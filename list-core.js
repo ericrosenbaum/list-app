@@ -6,10 +6,9 @@
  * original array of lines and rewrite only the lines we are asked to change.
  * Nothing ever regenerates a file from a parsed model.
  *
- * Two formats coexist in the live files and both mean "open task":
- *   - plain bullet          "- send the invoice"
- *   - checkbox bullet       "- [ ] renew the domain"
- * A checkbox-only parser would silently drop about half of work.md.
+ * Open tasks are plain bullets, "- send the invoice", and that is what the app
+ * writes. An older "- [ ] renew the domain" still reads as an open task. The
+ * only box the app adds to a live list is "[x]" on a ticked sub-step.
  *
  * Loadable as a plain <script> (exposes window.ListCore) or via require().
  */
@@ -162,7 +161,7 @@ var ListCore = (function () {
   }
 
   function applyAdd(text, taskText) {
-    return insertFirst(text, ['- [ ] ' + taskText]);
+    return insertFirst(text, ['- ' + taskText]);
   }
 
   function insertFirst(text, block) {
@@ -186,10 +185,11 @@ var ListCore = (function () {
     var i = findTaskLine(lines, indent, taskText, nth);
     if (i < 0) return null;
     var m = TASK.exec(lines[i]);
-    var next = (typeof want === 'boolean' ? want : !isChecked(m[2])) ? 'x' : ' ';
-    // Indent and text are carried across byte-for-byte. A plain bullet gains a
-    // checkbox here, which is the smallest edit that can record the state.
-    lines[i] = m[1] + '- [' + next + '] ' + m[3];
+    var tick = typeof want === 'boolean' ? want : !isChecked(m[2]);
+    // Indent and text are carried across byte-for-byte. Open items are plain
+    // bullets: only a ticked sub-step carries a box, "[x]", because that is the
+    // smallest mark that can record it. Unticking takes the box away again.
+    lines[i] = m[1] + (tick ? '- [x] ' : '- ') + m[3];
     return lines.join('\n');
   }
 
@@ -341,7 +341,7 @@ var ListCore = (function () {
     var i = findTaskLine(lines, indent, taskText, nth);
     if (i < 0 || !newText) return null;
     var j = blockEnd(lines, i);
-    lines.splice(j + 1, 0, new Array(indent + 3).join(' ') + '- [ ] ' + newText);
+    lines.splice(j + 1, 0, new Array(indent + 3).join(' ') + '- ' + newText);
     return { text: lines.join('\n'), line: i };
   }
 
@@ -425,7 +425,7 @@ var ListCore = (function () {
     var i = findTaskLine(lines, indent, taskText, nth);
     if (i < 0 || !newText) return null;
     if (typeof newIndent !== 'number') newIndent = belowIndent(text, i);
-    lines.splice(i + 1, 0, new Array(newIndent + 1).join(' ') + '- [ ] ' + newText);
+    lines.splice(i + 1, 0, new Array(newIndent + 1).join(' ') + '- ' + newText);
     return { text: lines.join('\n'), line: i + 1 };
   }
 
@@ -471,8 +471,8 @@ var ListCore = (function () {
   }
 
   // Putting a finished task back: its entry (and the sub-steps under it) leaves
-  // the done pile and becomes the first task of the target list, as an open
-  // checkbox item without the date. Sub-steps keep whatever ticks they had.
+  // the done pile and becomes the first task of the target list, as a plain
+  // open bullet without the date. Sub-steps keep whatever ticks they had.
   // Returns { done, target }, or null when the entry is gone or has no text.
   function applyRestore(doneText, targetText, indent, entryText, nth) {
     var lines = String(doneText).split('\n');
@@ -481,7 +481,7 @@ var ListCore = (function () {
     var task = splitDone(entryText).text;
     if (!task) return null;
     var j = blockEnd(lines, i);
-    var block = ['- [ ] ' + task];
+    var block = ['- ' + task];
     for (var k = i + 1; k <= j; k++) block.push(lines[k].slice(indent));
     return {
       done: withoutBlock(lines, i, j).join('\n'),
