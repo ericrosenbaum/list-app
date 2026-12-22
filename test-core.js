@@ -620,7 +620,7 @@
 
   /* ---------- the real files (node only) ---------- */
 
-  var LIVE = ['work', 'home', 'someday'];
+  var LIVE = ['work', 'workquests', 'home', 'someday'];
 
   // Structural invariants rather than hardcoded expectations, so these keep
   // working as Eric's list changes — and so no real task text lives in this file.
@@ -817,7 +817,8 @@
     var dir = path.join(__dirname, '..');
     var read = function (p) { return fs.readFileSync(path.join(dir, p), 'utf8'); };
     realFileChecks({
-      work: read('work.md'), home: read('home.md'), someday: read('someday.md'), done: read('archive/done.md')
+      work: read('work.md'), workquests: read('work-side-quests.md'), home: read('home.md'),
+      someday: read('someday.md'), done: read('archive/done.md')
     });
 
     var s = summary();

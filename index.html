@@ -240,11 +240,12 @@
     #snack { bottom: 86px; }
   }
 
-  /* ---- phones: four tabs need the full width, so status sits on its own slim row ---- */
+  /* ---- phones: five tabs need the full width, so status sits on its own slim row ---- */
   @media (max-width: 519px) {
     header { flex-wrap: wrap; row-gap: 6px; padding-bottom: 8px; }
     .tabs { order: 2; flex: 1 1 100%; }
-    .tabs button { flex: 1 1 auto; padding: 8px 4px; white-space: nowrap; }
+    .tabs { gap: 2px; }
+    .tabs button { flex: 1 1 auto; padding: 8px 3px; font-size: 13.5px; white-space: nowrap; }
     .spacer { display: none; }
     #status { flex: 1 1 auto; padding-left: 4px; }
     .icon { width: 34px; height: 30px; }
@@ -264,6 +265,7 @@
   <header>
     <div class="tabs" role="tablist">
       <button role="tab" data-tab="work" aria-selected="true">Work</button>
+      <button role="tab" data-tab="workquests" aria-selected="false">Work quests</button>
       <button role="tab" data-tab="home" aria-selected="false">Home</button>
       <button role="tab" data-tab="someday" aria-selected="false">Side quests</button>
       <button role="tab" data-tab="done" aria-selected="false">Done</button>
@@ -295,6 +297,9 @@
     <div class="what back"></div>
     <div class="acts back">
       <button type="button" data-act="to-work">&larr; Work</button>
+      <button type="button" data-act="to-workquests" class="wide">&larr; Work quests</button>
+    </div>
+    <div class="acts back">
       <button type="button" data-act="to-home">&larr; Home</button>
       <button type="button" data-act="to-someday" class="wide">&larr; Side quests</button>
     </div>
@@ -349,9 +354,12 @@
 
   var REPO = 'ericrosenbaum/list';
   var BRANCH = 'main';
-  var ORDER = ['work', 'home', 'someday', 'done'];
-  var FILES = { work: 'work.md', home: 'home.md', someday: 'someday.md', done: 'archive/done.md' };
-  var NAMES = { work: 'Work', home: 'Home', someday: 'Side quests', done: 'Done' };
+  var ORDER = ['work', 'workquests', 'home', 'someday', 'done'];
+  var FILES = {
+    work: 'work.md', workquests: 'work-side-quests.md', home: 'home.md', someday: 'someday.md',
+    done: 'archive/done.md'
+  };
+  var NAMES = { work: 'Work', workquests: 'Work quests', home: 'Home', someday: 'Side quests', done: 'Done' };
 
   // The undo window and the write delay are deliberately the same length: while
   // the snackbar is up the edit is still only a queued intent, so Undo is always
@@ -795,6 +803,7 @@
     out: function () { return selIntent('indent', { dir: -1 }); },
     'delete': function () { return selIntent('delete'); },
     'to-work': function () { return selIntent('restore', { to: 'work' }); },
+    'to-workquests': function () { return selIntent('restore', { to: 'workquests' }); },
     'to-home': function () { return selIntent('restore', { to: 'home' }); },
     'to-someday': function () { return selIntent('restore', { to: 'someday' }); }
   };
